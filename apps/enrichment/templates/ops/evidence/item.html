@@ -40,6 +40,25 @@ what it cost, and every claim with the moment it was said.
     {% endif %}
     {% if item.gate_reason %}<p class="note"><b>Why:</b> {{ item.gate_reason }}</p>{% endif %}
     <p class="note">
+      <b>Who is speaking:</b>
+      {% if item.source_class %}
+        <span class="pill {% if item.source_class == 'independent' %}live{% else %}illustrative{% endif %}">{{ item.get_source_class_display }}</span>
+        {% if item.source_class != "independent" %}(not counted as independent evidence){% endif %}
+        — {{ item.source_class_reason|default:"no reason recorded" }}
+        <span class="muted">· decided by {{ item.source_class_by|default:"—" }}</span>
+      {% else %}
+        <span class="pill">Not yet classified</span> (classified before the next detection run or brief)
+      {% endif %}
+    </p>
+    <form method="post" action="{% url 'ops-item-source' item.pk %}" class="inline">
+      {% csrf_token %}
+      <select name="source_class">
+        {% for value, label in source_classes %}<option value="{{ value }}" {% if value == item.source_class %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <input type="text" name="reason" placeholder="Why (shown beside the source)" required style="min-width:280px">
+      <button type="submit">Decide</button>
+    </form>
+    <p class="note">
       Access basis: {% if item.policy %}{{ item.policy }}{% else %}<span class="state unreadable">none recorded</span>{% endif %}
       · collected {{ item.discovered_at|date:"j M Y, H:i" }}
     </p>

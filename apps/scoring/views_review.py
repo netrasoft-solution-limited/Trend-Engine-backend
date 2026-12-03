@@ -28,7 +28,7 @@ from django.views import View
 
 from apps.clients import services as client_services
 from apps.clients.models import ClientAsset
-from apps.intelligence import detection, review
+from apps.intelligence import detection, excerpts, review
 from apps.intelligence.components import WEIGHTS as DOMAIN_WEIGHTS
 from apps.intelligence.models import Signal, SignalEvidence
 from apps.tenancy.context import operator_scope, scoped
@@ -219,6 +219,7 @@ class SignalReviewView(View):
             row.at = _timestamp(seconds)
             row.link = item.link_at(seconds)
             row.said_on = item.published_at or item.discovered_at
+            row.off_topic = not excerpts.is_about(row.claim, signal)
 
         with scoped(organization):
             score = ClientSignalScore.objects.filter(

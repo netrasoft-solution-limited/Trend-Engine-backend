@@ -233,3 +233,22 @@ def test_drafting_briefs_runs_in_the_background(client, admin, real_client, link
     with scoped(real_client):
         cycle.refresh_from_db()
     assert cycle.stages["briefs"]["state"] == "running"
+
+
+def test_the_page_shows_each_briefs_own_status(client, admin, real_client, linked):
+    """Mark, 2 Dec: one brief drafted is not the cycle done. Each brief shows
+    whether it was exported and sent; a missing one is said."""
+    from apps.outputs import services
+
+    cycle = started(real_client)
+    with scoped(real_client):
+        version = services.draft(real_client, type="trend_brief", title="Trend brief",
+                                 sections=[{"heading": "A", "text": "x"}], actor_label="abu")
+        cycle.output_version_ids = [version.pk]
+        cycle.save()
+    client.force_login(admin)
+
+    page = client.get(reverse("ops-cycle", args=[real_client.slug])).content.decode()
+
+    assert "Trend brief (v1)" in page and "Only 1 of 2 briefs drafted" in page
+    assert "Expert review: pending" in page

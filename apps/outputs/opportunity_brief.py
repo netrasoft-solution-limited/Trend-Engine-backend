@@ -70,10 +70,10 @@ def evidence_class(o: Observation, candidate: Candidate | None = None) -> str:
         return REFERENCE
     if o.source_type in SEARCH_TYPES:
         return SEARCH
-    if candidate is not None and opportunities.excerpt_off_topic(o, candidate):
-        return OFF_TOPIC
     if observation_is_promotional(o):
         return PROMOTIONAL
+    if candidate is not None and opportunities.excerpt_off_topic(o, candidate):
+        return OFF_TOPIC
     if observation_is_older(o):
         return OLDER
     if not o.published_at:

@@ -34,11 +34,11 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 
-from apps.evidence.models import ContentItem
+from apps.evidence.models import ContentItem, SourceClass
 from apps.ingestion.models import IngestionRun
 from apps.sources.models import Source
 
-from . import failures
+from . import failures, source_class
 from .models import Claim, ModelRun
 
 #: Runs per page. A source polled every hour fills a day with 24; this is
@@ -252,8 +252,32 @@ class ItemDetailView(View):
                 "claims": claims,
                 "total_cost": _item_cost(item),
                 "failed": failures.unanalysed().filter(pk=item.pk).exists(),
+                "source_classes": [c for c in SourceClass.choices if c[0]],
             },
         )
+
+
+class SourceClassView(View):
+    """An operator decides who is speaking in one item (Mark, 2 Dec). Final:
+    no automatic pass redoes it, and the counts follow at the next rescore."""
+
+    def post(self, request, pk: int):
+        item = get_object_or_404(_items(), pk=pk)
+        try:
+            source_class.decide(
+                item, request.POST.get("source_class", ""),
+                reason=request.POST.get("reason", ""),
+                actor_label=getattr(request.user, "email", str(request.user)),
+            )
+        except ValueError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(
+                request,
+                f"Classified {item.get_source_class_display().lower()}. Story counts change "
+                "at the next rescore (the daily run, or the next brief).",
+            )
+        return redirect(reverse("ops-item", args=[pk]))
 
 
 class RetryAnalysisView(View):

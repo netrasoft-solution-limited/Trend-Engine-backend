@@ -56,9 +56,25 @@
         </form>
       {% endif %}
       {% if versions %}
-        <p style="margin-top:12px">Drafted:
-          {% for v in versions %}<a href="{% url 'ops-output' v.output_id %}">{{ v.output.title }} (v{{ v.number }})</a>{% if not forloop.last %} · {% endif %}{% endfor %}
-        </p>
+        <div class="table-wrap" style="margin-top:12px">
+          <table>
+            <thead><tr><th>Brief</th><th>State</th><th>Exported</th><th>Sent for review</th><th>Expert review</th></tr></thead>
+            <tbody>
+              {% for v in versions %}
+                <tr>
+                  <td><a href="{% url 'ops-output' v.output_id %}">{{ v.output.title }} (v{{ v.number }})</a></td>
+                  <td>{{ v.get_state_display }}</td>
+                  <td>{% if v.formats %}{{ v.formats|join:", " }}{% else %}<span class="muted">not yet</span>{% endif %}</td>
+                  <td>{% if v.sent_at %}{{ v.sent_at|date:"j M Y, H:i" }} to {{ v.sent_to }}{% else %}<span class="muted">not yet</span>{% endif %}</td>
+                  <td>{{ v.review }}</td>
+                </tr>
+              {% endfor %}
+              {% if versions|length < 2 %}
+                <tr><td colspan="5" class="state unreadable">Only {{ versions|length }} of 2 briefs drafted: see the briefs stage above for the reason.</td></tr>
+              {% endif %}
+            </tbody>
+          </table>
+        </div>
       {% endif %}
     {% endif %}
     {% if not cycle or cycle.state != "running" %}

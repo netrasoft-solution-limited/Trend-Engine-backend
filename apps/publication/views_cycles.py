@@ -46,6 +46,8 @@ class CycleView(View):
                      .select_related("output"))
                 if current else []
             )
+            for v in versions:
+                _brief_status(v)
         sources = list(Source.objects.order_by("route", "name"))
         stages = []
         if current:
@@ -141,3 +143,26 @@ class SetupView(View):
             except (CostCapExceeded, LLMUnavailable, LLMInvalidOutput) as exc:
                 messages.error(request, f"Could not propose families: {exc}")
         return redirect(reverse("ops-cycle-setup", args=[slug]))
+
+
+def _brief_status(version) -> None:
+    """Each brief's own position (Mark, 2 Dec): drafted, exported in which
+    formats, sent for review when, and expert review. One brief succeeding says
+    nothing about the other."""
+    from apps.operations.models import AuditEvent
+    from apps.outputs.models import ExportArtifact
+
+    from .delivery import review_status
+
+    version.formats = sorted(set(
+        ExportArtifact.objects.filter(version=version).values_list("format", flat=True)))
+    sent = [
+        a for a in AuditEvent.objects.filter(
+            organization=version.organization, kind=AuditEvent.Kind.EXPORT,
+            message__startswith="Sent ", message__contains=" for review to ")
+        if (a.context or {}).get("output_id") == version.output_id
+        and (a.context or {}).get("version") == version.number
+    ]
+    version.sent_at = sent[0].at if sent else None
+    version.sent_to = ", ".join((sent[0].context or {}).get("recipients", [])) if sent else ""
+    version.review = review_status(version.output)

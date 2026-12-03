@@ -20,6 +20,12 @@ highlighted, and each has an anchor its action links to.
                 {% if row.link %}<a href="{{ row.link }}" target="_blank" rel="noopener noreferrer">at {{ row.at }}</a>{% else %}at {{ row.at }}{% endif %}
               {% endif %}
               {% if row.claim.is_cited %}<span class="pill live">cites a study</span>{% endif %}
+              {% with item=row.claim.content_item %}
+                {% if item.source_class == "independent" %}<span class="pill live" title="{{ item.source_class_reason }}">independent</span>
+                {% elif item.source_class %}<span class="pill illustrative" title="{{ item.source_class_reason }}">{{ item.get_source_class_display|lower }}: not counted</span>
+                {% else %}<span class="pill" title="Not yet classified">source not yet classified</span>{% endif %}
+              {% endwith %}
+              {% if row.off_topic %}<span class="pill illustrative">passage not about this story: not counted</span>{% endif %}
             </div>
           </td>
         </tr>

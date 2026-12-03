@@ -315,3 +315,18 @@ def test_an_item_with_claims_is_not_listed(client, operator, transcribed, monkey
     from apps.enrichment import failures
 
     assert transcribed not in failures.unanalysed()
+
+
+def test_an_operator_decides_who_is_speaking_and_the_page_says_so(client, operator,
+                                                                  transcribed):
+    """Mark, 2 Dec: every source is brand-owned, promotional, independent or
+    uncertain, and the demo shows each manual step."""
+    client.force_login(operator)
+
+    client.post(reverse("ops-item-source", args=[transcribed.pk]),
+                {"source_class": "brand_owned", "reason": "The brand's own channel."})
+    page = client.get(reverse("ops-item", args=[transcribed.pk])).content.decode()
+
+    transcribed.refresh_from_db()
+    assert transcribed.source_class == "brand_owned"
+    assert "Brand-owned" in page and "The brand&#x27;s own channel." in page
