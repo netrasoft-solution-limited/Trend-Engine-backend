@@ -39,3 +39,23 @@ def test_the_prose_is_placed_at_the_top_and_in_its_story(db, settings):
 
 def test_without_a_model_the_brief_is_unchanged(db):
     assert narrative.apply(SECTIONS, None, ITEMS, summary_heading="Decision summary") == SECTIONS
+
+
+def test_a_sentence_calling_older_sources_recent_is_dropped():
+    """Mark, 2 Dec: the protein narrative said "this month" of 6–8 Oct sources."""
+    text = ("Protein targets dominated discussion this month [1, 2]. "
+            "Creators in early October set protein targets by body weight [1].")
+
+    kept = narrative.checked(text, {"1", "2"}, older={"1"})
+
+    assert kept == "Creators in early October set protein targets by body weight [1]."
+
+
+def test_older_sources_are_read_from_the_sources_list():
+    from datetime import date
+
+    sections = [{"heading": "Appendix D: Sources", "text": (
+        "Sources cited:\n· [1] 6 Oct 2026 — [A](https://a) — TikTok.\n"
+        "· [2] 20 Nov 2026 — [B](https://b) — YouTube.")}]
+
+    assert narrative.older_sources(sections, date(2026, 11, 3)) == {"1"}

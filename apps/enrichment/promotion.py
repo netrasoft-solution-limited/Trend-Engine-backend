@@ -16,7 +16,9 @@ never unmarks them, so it is safe to run as often as needed. It applies:
     "Collected automatically: item N") to that item's claims;
   · a creator marked as brand content to every item from that creator on the
     same platform: a brand account's posts are its own marketing, whichever
-    one was looked at.
+    one was looked at;
+  · every item `source_class` found brand-owned, promotional or uncertain
+    (Mark, 2 Dec: only an independent source counts).
 
 Detection and both brief generators call it first, so a mark made anywhere is
 in force the next time anything is counted.
@@ -27,7 +29,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from apps.evidence.models import ContentItem, Observation, promotion_reason
+from apps.evidence.models import NOT_INDEPENDENT, ContentItem, Observation, promotion_reason
 from apps.operations.models import AuditEvent
 
 from .models import Claim
@@ -78,6 +80,12 @@ def promotional_items() -> dict[int, str]:
     for item in candidates.select_related("source").iterator():
         if item.pk in found:
             continue
+        if item.source_class in NOT_INDEPENDENT:
+            found[item.pk] = (f"{item.get_source_class_display().lower()}: "
+                              f"{item.source_class_reason}")
+            continue
+        if item.source_class == "independent" and item.source_class_by not in ("rule", "model"):
+            continue  # an operator decided it is independent
         reason = promotion_reason(item.title, item.description)
         if not reason and item.creator:
             reason = brand_creators.get(_creator_key(item), "")

@@ -695,7 +695,11 @@ def test_a_hand_marked_advert_leaves_the_story_everywhere(jarrow, approved, evid
 
     claims["threonate"].refresh_from_db()
     assert claims["threonate"].is_sponsored
-    assert "L-threonate is the form people choose" not in "\n".join(s["text"] for s in sections)
+    # Shown only where sources are listed as not counted, with the reason
+    # (Mark, 2 Dec), never as evidence.
+    text = "\n".join(s["text"] for s in sections)
+    lines = [line for line in text.splitlines() if "L-threonate is the form people choose" in line]
+    assert lines and all("[promotional: marked advertising by hand" in line for line in lines)
 
 
 def test_a_podcast_quote_is_chosen_before_a_second_from_another_channel(jarrow, approved):
@@ -772,3 +776,34 @@ def test_the_lead_quote_names_the_story_and_hype_comes_last(jarrow, approved, ev
 def test_pictographs_are_removed_from_exported_titles():
     title = "I won't age (SAVE THIS) \U0001F9EC - #3"
     assert briefing._label(title) == "I won't age (SAVE THIS) - #3"
+
+
+def test_what_changed_is_measured_against_the_version_sent_not_one_only_exported(jarrow,
+                                                                                 approved):
+    """Mark, 2 Dec: "What changed" compared with an internal draft from the same
+    day, not the prior client report. Rendering is not sending."""
+    from apps.operations.models import AuditEvent
+    from apps.outputs import services
+    from apps.outputs.models import ExportArtifact
+
+    with scoped(jarrow):
+        sent = services.draft(jarrow, type="trend_brief", title="Brief, 21 Nov",
+                              sections=[{"heading": "Old story", "text": "Status. Watch: x."}],
+                              actor_label="abu")
+        AuditEvent.objects.create(
+            kind=AuditEvent.Kind.EXPORT, actor_realm=AuditEvent.Realm.OPERATOR,
+            actor_label="abu", organization=jarrow,
+            message=f"Sent Brief, 21 Nov v{sent.number} for review to mark@example.com",
+            context={"output_id": sent.output_id, "version": sent.number},
+        )
+        internal = services.draft(jarrow, type="trend_brief", title="Brief, 21 Nov",
+                                  sections=[{"heading": "Draft only", "text": "x"}],
+                                  actor_label="abu")
+        ExportArtifact.objects.create(organization=jarrow, version=internal, format="pdf",
+                                      filename="x.pdf", sha256="0" * 64)
+
+        assert briefing.last_sent_version(jarrow, "trend_brief") == sent
+        changed = {s["heading"]: s["text"] for s in brief_for(jarrow).sections}[
+            "What changed since the last brief"]
+
+    assert "No longer featured: Old story." in changed

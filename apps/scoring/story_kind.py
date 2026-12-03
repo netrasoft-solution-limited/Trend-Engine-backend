@@ -79,6 +79,15 @@ def _catalogue(organization) -> list[ClientAsset]:
     return list(profile.assets.exclude(kind=ClientAsset.Kind.CATEGORY))
 
 
+def _families(organization) -> dict[str, list[str]]:
+    """Listening family name → the words that identify it, from its heading."""
+    profile = client_services.current_for(organization)
+    if profile is None:
+        return {}
+    return {a.name: [w for w in _key_words(a) if w not in FAMILY_GENERIC]
+            for a in profile.assets.filter(kind=ClientAsset.Kind.CATEGORY)}
+
+
 def _listing_text(asset: ClientAsset) -> str:
     return f"{asset.name} {' '.join(asset.terms)} {asset.notes}"
 
@@ -98,7 +107,17 @@ def classify(organization, *, text: str, listings: list[str], title: str | None 
     # terms. Otherwise it is the nearest thing the brand sells, and the story
     # is about something it does not (21 Nov: urolithin A was mapped to the
     # probiotics and labelled an existing product).
-    direct = [a for a in matched if _words(text, _key_words(a))]
+    # ...or names the family it is sold in: a story about mitochondria is about
+    # the CoQ10, ubiquinol, PQQ and NMN listings in "Cellular energy and
+    # healthy ageing", whose terms include "mitochondrial energy" (Mark, 2 Dec:
+    # it was called a portfolio gap while those products were listed).
+    # The family is read from the title only: a story that merely mentions
+    # mitochondria on its way to urolithin A is still about urolithin A.
+    families = _families(organization)
+    headline = title if title is not None else text
+    direct = [a for a in matched
+              if _words(text, _key_words(a))
+              or _stem_words(headline, families.get(a.family, []))]
     if not direct:
         return Kind(
             GAP,
@@ -167,6 +186,24 @@ def _key_words(asset: ClientAsset) -> list[str]:
     phrases = [asset.name.lower(), *[t.lower() for t in asset.terms]]
     words = {w for p in phrases for w in re.findall(r"[a-z][a-z0-9-]{4,}", p)} - GENERIC
     return [*phrases, *sorted(words)]
+
+
+#: Family-heading words too broad to say what a story is about.
+FAMILY_GENERIC = GENERIC | {"healthy", "ageing", "aging", "energy", "value", "wellness",
+                            "everyday", "general", "women", "men's", "women's", "daily",
+                            "longevity", "cellular", "immune", "beauty"}
+
+
+def _stem_words(text: str, terms) -> list[str]:
+    """Like `_words`, but a word of six letters or more also matches its stem:
+    "mitochondrial" in a family heading matches "mitochondria" in a story."""
+    lowered = (text or "").lower()
+    found = []
+    for t in terms:
+        stem = t[:-2] if " " not in t and len(t) >= 8 else t
+        if re.search(rf"(?<![a-z]){re.escape(stem)}", lowered):
+            found.append(t)
+    return found
 
 
 def _names(names: list[str]) -> str:

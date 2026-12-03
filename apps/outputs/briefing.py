@@ -35,7 +35,8 @@ from django.db.models import Q
 from apps.clients import services as client_services
 from apps.clients.models import ClientAsset
 from apps.enrichment.models import CORRECTION_NOTE, Claim
-from apps.evidence.models import ContentItem, TranscriptArtifact
+from apps.evidence.models import NOT_INDEPENDENT, ContentItem, TranscriptArtifact
+from apps.intelligence import excerpts
 from apps.intelligence.models import Signal, SignalEvidence
 from apps.scoring import benchmark, search_data, story_kind
 from apps.scoring.models import ClientSignalScore, Recommendation
@@ -335,14 +336,31 @@ NOT_STORIES = {
 
 
 def last_sent_version(organization, type_):
-    """The newest version of this kind that was rendered and sent out: the one
-    the reader has, so "what changed" is measured against it."""
+    """The newest version of this kind that was actually sent: emailed for
+    review or delivered. That is the one the reader has, so "what changed" is
+    measured against it.
+
+    Rendering is not sending. The 21 Nov trend brief compared itself with a
+    version exported the same afternoon that never left the building (Mark,
+    2 Dec: "compared with an internal draft from the same day, not the prior
+    client report").
+    """
+    from apps.operations.models import AuditEvent
+
     from .models import OutputVersion
 
+    sent = AuditEvent.objects.filter(
+        organization=organization, kind=AuditEvent.Kind.EXPORT,
+        message__startswith="Sent ", message__contains=" for review to ",
+    ).values_list("context", flat=True)
+    pairs = {(c.get("output_id"), c.get("version")) for c in sent if c}
+    candidates = OutputVersion.objects.filter(organization=organization, output__type=type_)
+    reviewed = Q(pk__in=[])
+    for output_id, number in pairs:
+        reviewed |= Q(output_id=output_id, number=number)
     return (
-        OutputVersion.objects.filter(
-            organization=organization, output__type=type_, exports__isnull=False
-        ).order_by("-created_at").first()
+        candidates.filter(reviewed | Q(publications__deliveries__isnull=False))
+        .distinct().order_by("-created_at").first()
     )
 
 
@@ -423,7 +441,17 @@ def observation_is_older(o) -> bool:
 
 
 def observation_is_promotional(o) -> bool:
-    return bool(o.is_ad or o.is_brand_content)
+    """Not independent: an advertisement, brand content, or a source classified
+    brand-owned, promotional or uncertain (Mark, 2 Dec)."""
+    return bool(o.is_ad or o.is_brand_content or o.source_class in NOT_INDEPENDENT)
+
+
+def source_label(obj) -> str:
+    """"brand-owned: sells spermidine supplements", or "" for independent."""
+    if obj.source_class in NOT_INDEPENDENT:
+        reason = f": {obj.source_class_reason}" if obj.source_class_reason else ""
+        return f"{obj.get_source_class_display().lower()}{reason}"
+    return ""
 
 
 #: Hand-entered kinds that describe a product or a study, not a conversation:
@@ -591,7 +619,8 @@ def _development(organization, development: Development, sources) -> dict:
         if observation_is_promotional(link.observation):
             # Competitor and brand marketing: worth knowing, never evidence of
             # independent interest (Mark, 15 Nov).
-            brand.append(line)
+            label = source_label(link.observation)
+            brand.append(f"{line} [{label}]" if label else line)
         else:
             (dissent if link.role == SignalEvidence.Role.CONTRADICTS else supporting).append(line)
     if supporting:
@@ -600,10 +629,11 @@ def _development(organization, development: Development, sources) -> dict:
         parts.append(
             "Where sources disagree:\n" + "\n".join(f"· {line}" for line in dissent)
         )
+    brand.extend(_not_counted(signal, sources))
     if brand:
         parts.append(
-            "Brand and competitor activity (not counted as independent evidence):\n"
-            + "\n".join(f"· {line}" for line in brand)
+            "Brand-owned, promotional and uncertain sources (shown, not counted as "
+            "independent evidence):\n" + "\n".join(f"· {line}" for line in brand)
         )
     ai = benchmark.brief_lines(organization, rec.benchmark_questions)
     if ai:
@@ -907,7 +937,10 @@ def _evidence(signal: Signal, sources: OrderedDict) -> tuple[list[str], list[str
         quote_line(row.claim, sources)
         for row in rows if row.role == SignalEvidence.Role.CONTRADICTS
     ][:DISSENT_PER_DEVELOPMENT]
-    backing = [row.claim for row in rows if row.role != SignalEvidence.Role.CONTRADICTS]
+    # Only passages about the story are shown or counted (Mark, 2 Dec: a
+    # spermidine quote counted as berberine evidence).
+    backing = [row.claim for row in rows if row.role != SignalEvidence.Role.CONTRADICTS
+               and excerpts.is_about(row.claim, signal)]
     # Best first, so the first quote is the one a reader should see (21 Nov: a
     # D3/K2 story led with a urolithin A line, and the cold-season story with
     # "wipe out your sickness in a blink of an eye").
@@ -932,6 +965,32 @@ def _evidence(signal: Signal, sources: OrderedDict) -> tuple[list[str], list[str
             chosen.append(claim)
     supporting = [quote_line(c, sources) for c in chosen[:EVIDENCE_PER_DEVELOPMENT]]
     return supporting, dissent
+
+
+#: How many not-independent sources a story lists by name.
+NOT_COUNTED_PER_DEVELOPMENT = 4
+
+
+def _not_counted(signal: Signal, sources: OrderedDict) -> list[str]:
+    """The story's brand-owned, promotional and uncertain items, one line each,
+    labelled with why: seen, and kept out of every count (Mark, 2 Dec)."""
+    rows = (
+        SignalEvidence.objects.filter(
+            signal=signal, claim__content_item__source_class__in=NOT_INDEPENDENT)
+        .select_related("claim__segment", "claim__content_item__source")
+        .order_by("-claim__content_item__published_at", "claim_id")
+    )
+    lines, seen = [], set()
+    for row in rows:
+        item = row.claim.content_item
+        if item.pk in seen:
+            continue
+        seen.add(item.pk)
+        if len(lines) < NOT_COUNTED_PER_DEVELOPMENT:
+            lines.append(f"{quote_line(row.claim, sources)} [{source_label(item)}]")
+    if len(seen) > len(lines):
+        lines.append(f"…and {len(seen) - len(lines)} more, likewise not counted.")
+    return lines
 
 
 #: Marketing hype: a quote like this shows what is being promised, not evidence.
@@ -1077,7 +1136,8 @@ def _strength(signal: Signal) -> str:
     if signal.origin == Signal.Origin.ANALYST:
         observed = [link.observation for link in signal.observations.filter(role="supports")]
         events = len({o.independence_key for o in observed
-                      if o.source_type not in ("catalogue", "research")})
+                      if o.source_type not in ("catalogue", "research")
+                      and not observation_is_promotional(o)})
         kinds = sorted({o.get_source_type_display() for o in observed})
         return (
             f"Evidence strength: an analyst-led story from {len(observed)} observation(s), "

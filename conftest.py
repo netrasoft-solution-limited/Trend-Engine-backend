@@ -56,6 +56,28 @@ def no_real_http(monkeypatch, request):
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
+    # The Anthropic SDK ships its own httpx fork; a live model call went out
+    # through it unblocked (3 Dec), so it is refused the same way.
+    try:
+        import httpx2
+    except ImportError:
+        return
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", refuse)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_source_classification_calls(monkeypatch):
+    """Detection and brief generation classify sources first. Outside the tests
+    written for it (which patch `_ask` themselves), that step has no model to
+    ask, as when the API is down."""
+    from apps.enrichment import source_class
+    from apps.enrichment.llm.client import LLMUnavailable
+
+    def off(*args, **kwargs):
+        raise LLMUnavailable("Model calls for source classification are off in tests.")
+
+    monkeypatch.setattr(source_class, "_ask", off)
 
 
 # ── Tenants ─────────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ from datetime import date
 
 import pytest
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.clients.models import ClientAsset
 from apps.enrichment.llm.client import LLMClient
@@ -328,6 +329,41 @@ def test_collection_flags_affiliate_videos_and_never_attaches_a_video_twice(cata
     assert again == [] and by_hand.pk in skipped
     keys = [o.media_key for o in candidate.observations.all()]
     assert sorted(keys) == ["youtube:aff", "youtube:dup"]
+
+
+def test_a_post_about_two_ingredients_gives_each_the_passage_about_it(catalogue):
+    """Mark, 2 Dec: a spermidine quote was counted as berberine evidence, because
+    the post named both and its first collected passage was reused."""
+    from apps.enrichment.models import Claim
+    from apps.evidence.models import ContentItem, ContentSegment
+    from apps.sources.models import Source
+
+    source = Source.objects.create(name="Reddit", route=Source.Route.YOUTUBE)
+    item = ContentItem.objects.create(
+        source=source, external_id="r1", title="Autophagy and longevity",
+        url="https://www.youtube.com/watch?v=r1", content_hash="r1",
+        published_at=timezone.now())
+    for n, (subject, quote) in enumerate([
+        ("spermidine", "Spermidine, found in wheat germ, has been proven to extend lifespan."),
+        ("berberine", "Berberine lowered my glucose more than anything else I tried."),
+    ]):
+        segment = ContentSegment.objects.create(
+            content_item=item, ordinal=n, text=quote, start_char=0, end_char=len(quote))
+        Claim.objects.create(content_item=item, segment=segment, kind="effect",
+                             subject=subject, text=quote, quote=quote)
+    spermidine = create(catalogue, "Spermidine")
+    berberine = create(catalogue, "Berberine")
+
+    with scoped(catalogue):
+        opportunities.collect(spermidine, actor_label="abu")
+        opportunities.collect(berberine, actor_label="abu")
+
+    [held] = berberine.observations.all()
+    assert "Berberine lowered" in held.excerpt
+    assert not opportunities.excerpt_off_topic(held, berberine)
+    [other] = spermidine.observations.all()
+    assert other.pk != held.pk
+    assert opportunities.excerpt_off_topic(other, berberine)
 
 
 def test_trends_readings_sharing_one_explore_link_are_each_attached(jarrow):

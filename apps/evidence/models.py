@@ -50,6 +50,26 @@ def promotion_reason(*texts: str) -> str:
     return ""
 
 
+class SourceClass(models.TextChoices):
+    """Who is speaking, for counting (Mark, 2 Dec).
+
+    An Oxford Healthspan account was counted as independent, and the lead
+    ergothioneine example promoted LOSOKI; neither carried a paid-partnership
+    tag. A missing tag does not make a source independent: only INDEPENDENT
+    counts towards corroboration. The rest are shown, labelled, and not counted.
+    """
+
+    UNCLASSIFIED = "", "Not yet classified"
+    INDEPENDENT = "independent", "Independent"
+    BRAND_OWNED = "brand_owned", "Brand-owned"
+    PROMOTIONAL = "promotional", "Promotional"
+    UNCERTAIN = "uncertain", "Uncertain"
+
+
+#: Classes that never count as independent evidence.
+NOT_INDEPENDENT = (SourceClass.BRAND_OWNED, SourceClass.PROMOTIONAL, SourceClass.UNCERTAIN)
+
+
 def media_key(url: str) -> str:
     """One key per video or post, whatever query string it was linked with.
 
@@ -177,6 +197,16 @@ class ContentItem(models.Model):
     #: title similarity for a suspected match.
     duplicate_overlap = models.FloatField(null=True, blank=True)
     duplicate_reason = models.CharField(max_length=300, blank=True)
+
+    # ── Who is speaking (Mark, 2 Dec) ───────────────────────────────────────
+    #: Set by `enrichment.source_class`: by rule (a promotion mark, a known
+    #: brand account), by the model, or by an operator. Blank until classified.
+    source_class = models.CharField(
+        max_length=16, choices=SourceClass.choices, blank=True, default="", db_index=True
+    )
+    source_class_reason = models.CharField(max_length=300, blank=True)
+    #: "rule", "model" or the operator who decided.
+    source_class_by = models.CharField(max_length=200, blank=True)
 
     #: Every walk of the transcript fallback ladder, oldest first: when, each
     #: step's outcome in its own words, and what it produced. PRD §14 asks that
@@ -482,6 +512,12 @@ class Observation(models.Model):
     is_brand_content = models.BooleanField(default=False)
     is_old_material = models.BooleanField(default=False)
     coverage_gap = models.BooleanField(default=False)
+    #: As on ContentItem: copied from the collected item, or classified itself.
+    source_class = models.CharField(
+        max_length=16, choices=SourceClass.choices, blank=True, default="", db_index=True
+    )
+    source_class_reason = models.CharField(max_length=300, blank=True)
+    source_class_by = models.CharField(max_length=200, blank=True)
     limitations = models.TextField(blank=True)
 
     #: Same underlying event → same key → counted once. Blank means its own event.
@@ -515,6 +551,13 @@ class Observation(models.Model):
             out.append("advertisement")
         if self.is_brand_content:
             out.append("brand content")
+        why = f" ({self.source_class_reason})" if self.source_class_reason else ""
+        if self.source_class == SourceClass.UNCERTAIN:
+            out.append(f"source uncertain{why}")
+        elif self.source_class == SourceClass.BRAND_OWNED and not self.is_brand_content:
+            out.append(f"brand-owned{why}")
+        elif self.source_class == SourceClass.PROMOTIONAL and not self.is_ad:
+            out.append(f"promotional{why}")
         if self.is_old_material:
             out.append("older material")
         if self.coverage_gap:

@@ -40,7 +40,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from pydantic import BaseModel, Field
 
-from apps.enrichment import promotion
+from apps.enrichment import promotion, source_class
 from apps.enrichment.domain import DOMAIN_PACK_VERSION, domain_pack
 from apps.enrichment.llm.client import (
     LLMClient,
@@ -54,7 +54,7 @@ from apps.enrichment.llm.costs import CostCapExceeded
 from apps.enrichment.models import Claim, ModelRun
 from apps.evidence.models import ContentItem
 
-from . import components, health
+from . import components, excerpts, health
 from .models import Signal, SignalEvidence
 
 logger = logging.getLogger(__name__)
@@ -221,7 +221,9 @@ def detect(
     one opened.
     """
     now = now or timezone.now()
-    # A promotional mark made anywhere since the last run counts from now on.
+    # Who is speaking is decided before anything is counted (Mark, 2 Dec), and
+    # a promotional mark made anywhere since the last run counts from now on.
+    source_class.classify(actor_label=health.ACTOR)
     promotion.reclassify(actor_label=health.ACTOR)
     result = DetectionResult()
     llm = client or LLMClient()
@@ -488,6 +490,9 @@ def rescore(
         SignalEvidence.objects.filter(signal=signal, claim__is_sponsored=False)
         .select_related("claim__content_item__source", "claim__content_item__duplicate_of__source")
     ):
+        # A passage about something else counts for nothing here (Mark, 2 Dec).
+        if not excerpts.is_about(row.claim, signal):
+            continue
         # Counted as the conversation it belongs to: a re-upload or a clip adds
         # no item, no creator and no source type (PRD §6.3).
         item = row.claim.content_item.canonical

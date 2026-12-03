@@ -55,3 +55,30 @@ def test_a_group_named_only_in_passing_does_not_make_a_new_audience(jarrow):
             listings=["Magnesium Glycinate"], title="Magnesium glycinate formats")
 
     assert found.kind == story_kind.EXISTING
+
+
+def test_a_story_about_the_family_a_listing_is_sold_in_is_an_existing_product(jarrow):
+    """Mark, 2 Dec: mitochondria was called a portfolio gap while Jarrow's CoQ10,
+    ubiquinol, PQQ and NMN products were listed. The family heading names it."""
+    from apps.clients.models import ClientAsset
+
+    with scoped(jarrow):
+        profile = ClientAsset.objects.first().profile
+        ClientAsset.objects.create(
+            organization=jarrow, profile=profile, kind=ClientAsset.Kind.CATEGORY,
+            name="Cellular energy and healthy ageing",
+            terms=["coq10", "ubiquinol", "pqq", "mitochondrial energy"])
+        ClientAsset.objects.create(
+            organization=jarrow, profile=profile, name="Co-Q10 - 100mg",
+            terms=["coq10"], family="Cellular energy and healthy ageing")
+        about = story_kind.classify(
+            jarrow, text="Mitochondria positioned as the target for longevity. Items link "
+                         "mitochondrial dysfunction to ageing.",
+            listings=["Co-Q10 - 100mg"],
+            title="Mitochondria positioned as the target for longevity")
+        passing = story_kind.classify(
+            jarrow, text="Urolithin A from pomegranate; it acts on mitochondria.",
+            listings=["Co-Q10 - 100mg"], title="Urolithin A from pomegranate")
+
+    assert about.kind == story_kind.EXISTING and "Co-Q10 - 100mg" in about.reason
+    assert passing.kind == story_kind.GAP

@@ -58,17 +58,20 @@ FRESH_SEARCH_DAYS = 14
 
 SEARCH_TYPES = CHANNELS["Search"]
 
-CURRENT, PROMOTIONAL, OLDER, UNDATED, REFERENCE, SEARCH = (
-    "current", "promotional", "older", "undated", "reference", "search",
+CURRENT, PROMOTIONAL, OLDER, UNDATED, REFERENCE, SEARCH, OFF_TOPIC = (
+    "current", "promotional", "older", "undated", "reference", "search", "off_topic",
 )
 
 
-def evidence_class(o: Observation) -> str:
-    """What an observation can count as, decided by its date when the brief is built."""
+def evidence_class(o: Observation, candidate: Candidate | None = None) -> str:
+    """What an observation can count as, decided by its date when the brief is
+    built, and, for a candidate, by whether the quoted passage is about it."""
     if o.source_type in REFERENCE_TYPES:
         return REFERENCE
     if o.source_type in SEARCH_TYPES:
         return SEARCH
+    if candidate is not None and opportunities.excerpt_off_topic(o, candidate):
+        return OFF_TOPIC
     if observation_is_promotional(o):
         return PROMOTIONAL
     if observation_is_older(o):
@@ -111,7 +114,7 @@ def channel_counts(c: Candidate) -> OrderedDict:
             counts[channel]["current" if search_is_fresh(o) else "excluded"] += 1
             continue
         key = event_key(o)
-        if evidence_class(o) != CURRENT:
+        if evidence_class(o, c) != CURRENT:
             counts[channel]["excluded"] += 1
         elif key not in seen:
             seen.add(key)
@@ -292,7 +295,7 @@ def _summary(organization, candidates, note, sources) -> dict:
 def _strongest(c: Candidate) -> Observation | None:
     """The best current, independent observation: a podcast or video first,
     then the newest."""
-    current = [o for o in c.observations.all() if evidence_class(o) == CURRENT]
+    current = [o for o in c.observations.all() if evidence_class(o, c) == CURRENT]
     if not current:
         return None
     spoken = {"podcast", "youtube"}
@@ -318,7 +321,7 @@ def _what_changed(organization, candidates) -> dict:
     lines = [f"Compared with the memo last sent for review ({since:%-d %B %Y, %H:%M} UTC):"]
     for c in candidates:
         added = [o for o in c.observations.all() if o.entered_at > since]
-        fresh = [o for o in added if evidence_class(o) in (CURRENT, SEARCH)]
+        fresh = [o for o in added if evidence_class(o, c) in (CURRENT, SEARCH)]
         status = c.get_status_display().lower()
         was = before.get(c.name)
         change = (
@@ -473,13 +476,16 @@ def _candidate(organization, n: int, c: Candidate, sources) -> dict:
     groups = (
         (CURRENT, f"Current evidence ({start:%-d %b}–{end:%-d %b %Y}), counted"),
         (SEARCH, "Search readings (see Appendix C for what is current)"),
-        (PROMOTIONAL, "Brand and promotional activity: competitor context, not counted"),
+        (PROMOTIONAL, "Brand-owned, promotional or uncertain sources: competitor context, "
+                      "not counted"),
         (OLDER, f"Older context, published before {start:%-d %b %Y}: not counted"),
         (UNDATED, "Undated: not counted"),
         (REFERENCE, "Product and research references"),
+        (OFF_TOPIC, f"Collected from posts that mention {c.name}, but the quoted passage is "
+                    f"about something else: not counted"),
     )
     for kind, title in groups:
-        chosen = [o for o in observations if evidence_class(o) == kind]
+        chosen = [o for o in observations if evidence_class(o, c) == kind]
         if chosen:
             parts.append(
                 f"{title}:\n"

@@ -34,7 +34,7 @@ from apps.enrichment.models import ModelRun
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "narrative/2026-11-21"
+PROMPT_VERSION = "narrative/2026-12-03"
 
 INSTRUCTIONS = """You write for a brand's commercial team: plain, specific, \
 calm British English. You are given sections of a research brief that has already \
@@ -54,6 +54,8 @@ recommended action or why it matters. A sentence without a citation will be dele
 - Describe a story's status exactly as given. Never call anything rising, growing, \
 surging or a trend unless its status is "Measured rising trend".
 - Make no health or efficacy claims; report what people said as what they said.
+- Say "this month", "this week", "recently" or "now" only of sources dated inside \
+the research window the brief states; describe older sources with their dates.
 - Do not mention internal scores, ranks, models or this process."""
 
 
@@ -76,8 +78,41 @@ def _allowed_numbers(text: str) -> set[str]:
             for n in re.split(r"\s*,\s*", group)}
 
 
-def checked(text: str, allowed: set[str], maturity: str | None = None) -> str:
-    """Keep only sentences whose every citation is allowed; [R] is shown as nothing."""
+#: Words that place something in the research window. A sentence using them
+#: may cite only sources published inside it: the protein story said "this
+#: month" of sources from 6–8 October (Mark, 2 Dec).
+RECENT = re.compile(
+    r"\b(?:this|the past|the last) (?:month|week|fortnight|period|window)\b|\brecent(?:ly)?\b|"
+    r"\blately\b|\bnow\b|\bcurrently\b|\bthis (?:november|december|"
+    r"january|february|march|april|may|june|july|august|september|october)\b",
+    re.IGNORECASE,
+)
+_SOURCE_DATE = re.compile(r"^· \[(\d+)\] (\d{1,2} [A-Z][a-z]+ \d{4})", re.MULTILINE)
+
+
+def older_sources(sections: list[dict], start) -> set[str]:
+    """Source numbers published before `start`, read from the sources list."""
+    from datetime import datetime
+
+    older = set()
+    for section in sections:
+        if not section["heading"].rstrip(":").endswith("Sources"):
+            continue
+        for number, day in _SOURCE_DATE.findall(section["text"]):
+            for fmt in ("%d %b %Y", "%d %B %Y"):
+                try:
+                    if datetime.strptime(day, fmt).date() < start:
+                        older.add(number)
+                    break
+                except ValueError:
+                    continue
+    return older
+
+
+def checked(text: str, allowed: set[str], maturity: str | None = None,
+            older: set[str] = frozenset()) -> str:
+    """Keep only sentences whose every citation is allowed, and that call
+    nothing recent on the strength of an older source; [R] is shown as nothing."""
     from apps.scoring.recommendations import status_conflicts
 
     kept = []
@@ -87,6 +122,8 @@ def checked(text: str, allowed: set[str], maturity: str | None = None) -> str:
             continue
         cited = {c.strip() for g in groups for c in g.split(",") if c.strip()}
         if any(c != "R" and c not in allowed for c in cited):
+            continue
+        if RECENT.search(_CITE.sub("", sentence)) and cited & older:
             continue
         if maturity is not None and status_conflicts({"why_it_matters": sentence}, maturity):
             continue
@@ -120,15 +157,18 @@ def write(sections: list[dict], *, items: list[tuple[str, str, str | None]],
         logger.warning("Brief written without prose: %s", exc)
         return None
 
+    from .briefing import window_start
+
+    older = older_sources(sections, window_start())
     everything = _allowed_numbers(brief_text)
-    summary = checked(result.summary, everything)
+    summary = checked(result.summary, everything, older=older)
     paragraphs = []
     for paragraph in result.items:
         if not 1 <= paragraph.index <= len(items):
             continue
         heading, _, maturity = items[paragraph.index - 1]
         allowed = _allowed_numbers(by_heading.get(heading, ""))
-        text = checked(paragraph.text, allowed, maturity)
+        text = checked(paragraph.text, allowed, maturity, older=older)
         if text:
             paragraphs.append(Paragraph(index=paragraph.index, text=text))
     return Narrative(summary=summary, items=paragraphs)

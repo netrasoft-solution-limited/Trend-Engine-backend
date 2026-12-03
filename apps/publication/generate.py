@@ -10,7 +10,8 @@ from dataclasses import dataclass
 
 from django.utils import timezone
 
-from apps.enrichment import promotion
+from apps.enrichment import promotion, source_class
+from apps.intelligence import detection
 from apps.outputs import briefing, content_brief, opportunity_brief
 from apps.outputs.models import OutputType
 from apps.outputs.services import DraftingError
@@ -24,10 +25,22 @@ class Generated:
     profile: str
 
 
+def prepare(*, actor_label: str = "brief generation") -> None:
+    """Make every count current before a brief reads it.
+
+    Every source is classified by who is speaking, and only independent ones
+    count (Mark, 2 Dec); one promotional classification serves every output
+    (Mark, 15 Nov). When that moves any claim out of the count, the open
+    stories are rescored, so the brief's numbers are today's, not the last
+    scheduled run's.
+    """
+    source_class.classify(actor_label=actor_label)
+    if promotion.reclassify(actor_label=actor_label).claims:
+        detection.rescore_open(now=timezone.now())
+
+
 def generate(organization, type_: str, *, recommendation=None) -> Generated:
-    # One promotional classification for every output (Mark, 15 Nov): a mark
-    # made on an observation reaches the claims before anything is counted.
-    promotion.reclassify(actor_label="brief generation")
+    prepare()
     if type_ == OutputType.CONTENT_BRIEF:
         if recommendation is None:
             raise DraftingError(

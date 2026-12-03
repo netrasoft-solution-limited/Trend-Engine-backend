@@ -86,6 +86,22 @@ def _pattern(term: str) -> re.Pattern:
     return re.compile(rf"(?<![a-z0-9]){re.escape(term.lower())}(?![a-z0-9])")
 
 
+def names_candidate(text: str, candidate: Candidate) -> bool:
+    """Whether these words name the candidate or one of its aliases."""
+    lowered = (text or "").lower()
+    return any(_pattern(n).search(lowered) for n in [candidate.name, *candidate.aliases]
+               if n.strip())
+
+
+def excerpt_off_topic(observation, candidate: Candidate) -> bool:
+    """A collected excerpt that does not name the candidate is not evidence
+    about it. A spermidine sentence was counted for berberine because the post
+    mentioned both (Mark, 2 Dec): the quoted passage decides, not the post."""
+    if not (observation.provenance or "").startswith("Collected automatically"):
+        return False  # an analyst's entry says what it is about
+    return not names_candidate(observation.excerpt, candidate)
+
+
 def check_gap(candidate: Candidate, *, actor_label: str = "") -> dict:
     """Every listing in the live profile that names the candidate, and where."""
     profile = client_services.current_for(candidate.organization)
@@ -249,8 +265,10 @@ def collect(candidate: Candidate, *, actor_label: str) -> list[int]:
     )
     best: dict[int, Claim] = {}
     for claim in claims:
-        text = f"{claim.subject} {claim.text} {claim.quote}".lower()
-        if claim.content_item_id not in best and any(p.search(text) for p in patterns):
+        # The quoted words must name the candidate: they are what the brief
+        # shows (Mark, 2 Dec: a spermidine quote counted for berberine).
+        quoted = (claim.shown_quote or claim.quote or "").lower()
+        if claim.content_item_id not in best and any(p.search(quoted) for p in patterns):
             best[claim.content_item_id] = claim
 
     today = timezone.localdate()
@@ -259,7 +277,13 @@ def collect(candidate: Candidate, *, actor_label: str) -> list[int]:
     for claim in best.values():
         item = claim.content_item
         marker = f"Collected automatically: item {item.pk}"
-        existing = Observation.objects.filter(provenance__startswith=marker).first()
+        # One observation per item AND subject: a post about two ingredients
+        # gives each the passage about it, not the first one quoted.
+        existing = next(
+            (o for o in Observation.objects.filter(provenance__startswith=f"{marker};")
+             if names_candidate(o.excerpt, candidate)),
+            None,
+        )
         if existing is None:
             key = media_key(item.clean_url)
             attached = [o for o in candidate.observations.all() if key and o.media_key == key]
