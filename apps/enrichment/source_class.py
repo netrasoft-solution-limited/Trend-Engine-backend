@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -45,7 +46,36 @@ from .models import Claim
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "source-class-v1"
+PROMPT_VERSION = "source-class-v2"
+
+#: Accounts that belong to supplement brands, sellers and their own product
+#: lines, matched in the account name with spaces and punctuation removed. The
+#: model called @oxfordhealthspan independent because the post was educational;
+#: a brand's own channel is brand-owned whatever it says (Mark, 2 Dec). Add to
+#: this as brands are found; an operator can also decide any one source.
+BRAND_ACCOUNTS = (
+    "oxfordhealthspan", "donotage", "bigvita", "losoki", "timelinelongevity", "mitopure",
+    "drberghealth", "drbergofficial", "nootropicsdepot", "jarrow", "naturesway", "thorne",
+    "lifeextension", "nowfoods", "doctorsbest", "gardenoflife", "minaturals", "lovewellness",
+    "kayanaturals", "organicgreenslab", "gunnerpharma", "wellbeingnutrition",
+    "estalifeofficial", "pureintegrativepharmacy", "varrorbiotech", "momentous", "ag1",
+    "athleticgreens", "seed", "pendulumlife", "novos", "renuebyscience", "prohealthlongevity",
+    "elysium", "tru-niagen", "truniagen", "qualia", "neurohacker", "thrivemarket",
+)
+
+
+def _brand_account(creator: str) -> str:
+    """The brand a creator's account name belongs to, or ""."""
+    key = re.sub(r"[^a-z0-9]", "", (creator or "").lower())
+    if not key:
+        return ""
+    for brand in BRAND_ACCOUNTS:
+        b = re.sub(r"[^a-z0-9]", "", brand)
+        # Short names must be the whole handle ("seed", "ag1"); longer ones may
+        # sit inside it ("oxfordhealthspanofficial").
+        if key == b or (len(b) >= 6 and b in key):
+            return brand
+    return ""
 BATCH = 30
 RULE, MODEL = "rule", "model"
 
@@ -56,8 +86,10 @@ decide ONE class:
 
 - brand_owned: the account or publisher is a company, brand, shop, retailer, \
 clinic or practitioner that sells supplements or health products, speaking on \
-its own channel. A handle that is a brand name (e.g. a supplement company's \
-account) is brand_owned even when the post is educational.
+its own channel. A handle that is a company or product name (for example \
+oxfordhealthspan, a supplement company) is brand_owned even when the post is \
+educational or critical of other products. A doctor or influencer known for \
+selling their own supplement line is brand_owned.
 - promotional: a person or outlet pushing a specific named product or brand: \
 the brand name featured, a buy link, discount code, shop tag, "link in bio", \
 giveaway, unboxing, or ad-like wording, with or without an #ad tag.
@@ -138,6 +170,8 @@ def _rules_for_items(items: list[ContentItem], result: Classified) -> list[Conte
     for item in items:
         if item.pk in marks:
             cls, reason = marks[item.pk]
+        elif brand := _brand_account(item.creator):
+            cls, reason = SourceClass.BRAND_OWNED, f"the account of a supplement brand ({brand})"
         else:
             reason = promotion_reason(item.title, item.description)
             cls = SourceClass.PROMOTIONAL if reason else ""
@@ -195,6 +229,10 @@ def classify(*, items=None, observations=None, transport=None,
         elif _collected_item_id(o) in item_class:
             item_id = _collected_item_id(o)
             _set(o, item_class[item_id], f"as collected item {item_id}", RULE)
+        elif _collected_item_id(o) is not None:
+            continue  # follows its item once the item is decided
+        elif brand := _brand_account((o.excerpt or "").split(":", 1)[0]):
+            _set(o, SourceClass.BRAND_OWNED, f"the account of a supplement brand ({brand})", RULE)
         else:
             ask_obs.append(o)
             continue

@@ -35,11 +35,11 @@ def _answer(verdicts):
 
 
 def test_a_brand_account_without_an_ad_tag_is_not_independent(monkeypatch):
-    brand = _item(1, creator="oxfordhealthspan", title="10x more spermidine from wheat germ?")
+    brand = _item(1, creator="vitaglow_co", title="10x more spermidine from wheat germ?")
     person = _item(2, creator="dr_jane", title="What the spermidine trials found")
     monkeypatch.setattr(source_class, "_ask", _answer([
         {"ref": f"I{brand.pk}", "source_class": "brand_owned",
-         "reason": "Oxford Healthspan sells spermidine supplements."},
+         "reason": "Vitaglow sells spermidine supplements."},
         {"ref": f"I{person.pk}", "source_class": "independent", "reason": "No product named."},
     ]))
 
@@ -131,3 +131,21 @@ def test_a_collected_observation_takes_its_items_class(monkeypatch):
     observation.refresh_from_db()
     assert observation.source_class == SourceClass.PROMOTIONAL
     assert "source uncertain" not in observation.labels
+
+
+def test_a_known_brand_account_is_brand_owned_by_rule_however_educational(monkeypatch):
+    item = _item(9, creator="@oxfordhealthspan",
+                 title="10x more spermidine from wheat germ? There's more to the story")
+    monkeypatch.setattr(source_class, "_ask", _answer([
+        {"ref": f"I{item.pk}", "source_class": "independent", "reason": "educational"}]))
+
+    source_class.classify()
+
+    item.refresh_from_db()
+    assert item.source_class == SourceClass.BRAND_OWNED and item.source_class_by == "rule"
+    assert "oxfordhealthspan" in item.source_class_reason
+
+
+def test_a_short_brand_name_must_be_the_whole_handle():
+    assert source_class._brand_account("seed") == "seed"
+    assert source_class._brand_account("@seedlings_mum") == ""
