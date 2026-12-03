@@ -169,8 +169,32 @@ def test_briefs_are_drafted_from_what_is_approved(real_client, linked, approved)
         made = cycles.briefs(cycle, actor_label="abu")
 
     assert len(made) == 1, "the trend brief; no candidate is approved for the memo"
-    assert cycle.state == ResearchCycle.State.DONE
+    # One of two is partial, not done (Mark's 22 Nov review).
+    assert cycle.state == ResearchCycle.State.REVIEW
+    assert cycle.stages["briefs"]["state"] == "failed"
+    assert "1 of 2 briefs drafted" in cycle.stages["briefs"]["detail"]
     assert "No candidate is approved" in cycle.stages["briefs"]["detail"]
+
+
+def test_an_unexpected_drafting_error_is_recorded_not_left_running(real_client, linked,
+                                                                    monkeypatch):
+    from apps.publication import generate
+
+    def broken(org, type_):
+        raise KeyError("section")
+
+    monkeypatch.setattr(generate, "generate", broken)
+    cycle = started(real_client)
+    cycle.state = ResearchCycle.State.REVIEW
+    cycle.save()
+
+    with scoped(real_client):
+        made = cycles.briefs(cycle, actor_label="abu")
+
+    assert made == [] and cycle.state == ResearchCycle.State.REVIEW
+    assert cycle.stages["briefs"]["state"] == "failed"
+    assert "No brief drafted" in cycle.stages["briefs"]["detail"]
+    assert "KeyError" in cycle.stages["briefs"]["detail"]
 
 
 def test_the_page_starts_a_cycle_and_links_sources(client, admin, real_client, linked, sent,

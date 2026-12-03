@@ -389,6 +389,7 @@ def briefs(cycle: ResearchCycle, *, actor_label: str) -> list:
     made, problems = [], []
     with scoped(cycle.organization):
         for type_ in (OutputType.TREND_BRIEF, OutputType.PRODUCT_MEMO):
+            label = dict(OutputType.choices)[type_]
             try:
                 built = generate(cycle.organization, type_)
                 version = services.draft(
@@ -398,14 +399,24 @@ def briefs(cycle: ResearchCycle, *, actor_label: str) -> list:
                 )
                 made.append(version.pk)
             except services.DraftingError as exc:
-                problems.append(f"{dict(OutputType.choices)[type_]}: {exc}")
+                problems.append(f"{label}: {exc}")
+            except Exception as exc:  # recorded, never left "running" (Mark, 2 Dec)
+                logger.exception("Drafting %s failed for cycle %s", label, cycle.pk)
+                problems.append(f"{label}: failed unexpectedly ({type(exc).__name__}: {exc})")
     cycle.output_version_ids = made
-    _finish_stage(record, "failed" if problems and not made else "done",
-                  ("; ".join(problems) if problems else
-                   "Both briefs drafted. Open them to read, export and send for review."))
-    if made:
+    # Complete only when BOTH briefs are drafted (Mark's 22 Nov review: a cycle
+    # was marked done when only one output succeeded). One of two is a partial
+    # result: the stage is failed with what was and was not drafted, and the
+    # cycle stays at review so the operator can fix the cause and draft again.
+    if not problems:
+        _finish_stage(record, "done", "Both briefs drafted. Open them to read, export and "
+                                      "send for review.")
         cycle.state = ResearchCycle.State.DONE
         cycle.finished_at = timezone.now()
+    else:
+        drafted = f"{len(made)} of 2 briefs drafted. " if made else "No brief drafted. "
+        _finish_stage(record, "failed", drafted + "; ".join(problems))
+        cycle.state = ResearchCycle.State.REVIEW
     cycle.stage = "briefs"
     cycle.save()
     return made
