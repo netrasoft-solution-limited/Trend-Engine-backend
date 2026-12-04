@@ -940,7 +940,8 @@ def _evidence(signal: Signal, sources: OrderedDict) -> tuple[list[str], list[str
     # Only passages about the story are shown or counted (Mark, 2 Dec: a
     # spermidine quote counted as berberine evidence).
     backing = [row.claim for row in rows if row.role != SignalEvidence.Role.CONTRADICTS
-               and excerpts.is_about(row.claim, signal)]
+               and excerpts.is_about(row.claim, signal)
+               and not named_only_in_a_list(row.claim, signal)]
     # Best first, so the first quote is the one a reader should see (21 Nov: a
     # D3/K2 story led with a urolithin A line, and the cold-season story with
     # "wipe out your sickness in a blink of an eye").
@@ -1005,6 +1006,35 @@ _STOP = {"about", "across", "with", "from", "their", "there", "these", "those", 
          "promoted", "people", "reports", "claims"}
 
 
+def _story_keys(signal: Signal) -> set[str]:
+    """The words that name a story's subject: its title's longer words, codes
+    like d3 or b12, and short capitalised names like NAC or NMN."""
+    title = signal.title.lower()
+    return (({w for w in re.findall(r"[a-z][a-z0-9-]{4,}", title)} - _STOP)
+            | set(re.findall(r"\b[a-z]{1,4}\d{1,4}\b|\b\d+[a-z]{1,3}\b", title))
+            | {w.lower() for w in re.findall(r"\b[A-Z]{3,5}\b", signal.title)})
+
+
+def _names_any(text: str, keys: set[str]) -> bool:
+    text = text.lower()
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(w)}", text) for w in keys)
+
+
+def named_only_in_a_list(claim: Claim, signal: Signal) -> bool:
+    """The quote names the story's subject only as one entry in a list of
+    things ("I've tried B-complex, probiotics, zinc, L-glutamine…"). That is
+    not a statement about the subject, and it led the probiotics story
+    (dry run, 4 Dec)."""
+    text = (claim.quote or claim.text or "")
+    chunks = [c.strip() for c in re.split(r"[,;]", text)]
+    short = [c for c in chunks if c and len(c.split()) <= 4]
+    if len(short) < 3:
+        return False
+    keys = _story_keys(signal)
+    rest = " ".join(c for c in chunks if c not in short)
+    return _names_any(" ".join(short), keys) and not _names_any(rest, keys)
+
+
 def quote_quality(claim: Claim, signal: Signal) -> int:
     """How well a claim stands for its story: it names the story's subject, it
     cites a study, it was said in a podcast or video, and it is not hype."""
@@ -1012,13 +1042,12 @@ def quote_quality(claim: Claim, signal: Signal) -> int:
     # and K2" whose words are "unsexy supplements with strong longevity data"
     # reads as off-topic to a client (21 Nov).
     text = (claim.quote or claim.text or "").lower()
-    title = signal.title.lower()
-    keys = ({w for w in re.findall(r"[a-z][a-z0-9-]{4,}", title)} - _STOP) | set(
-        re.findall(r"\b[a-z]{1,4}\d{1,4}\b|\b\d+[a-z]{1,3}\b", title))
+    keys = _story_keys(signal)
     relevant = sum(1 for w in keys if re.search(rf"(?<![a-z0-9]){re.escape(w)}", text))
     quote = (claim.quote or claim.text or "").strip()
     return (
         3 * min(relevant, 2)
+        + (1 if _names_any(claim.subject or "", keys) else 0)
         + (2 if claim.is_cited else 0)
         + (1 if claim.content_item.platform in ("podcast", "youtube") else 0)
         + (1 if 40 <= len(quote) <= 260 else 0)

@@ -149,3 +149,15 @@ def test_a_known_brand_account_is_brand_owned_by_rule_however_educational(monkey
 def test_a_short_brand_name_must_be_the_whole_handle():
     assert source_class._brand_account("seed") == "seed"
     assert source_class._brand_account("@seedlings_mum") == ""
+
+
+def test_a_reddit_community_is_not_read_as_the_posters_account():
+    source = Source.objects.create(name="Reddit", route=Source.Route.SOCIAL,
+                                   config={"platform": "reddit"})
+    item = ContentItem.objects.create(source=source, external_id="r1", title="Is that true?",
+                                      creator="MTHFR", content_hash="r1")
+
+    line = source_class._item_line(item)
+
+    assert "a member posting in the community r/MTHFR" in line
+    assert "account: MTHFR" not in line

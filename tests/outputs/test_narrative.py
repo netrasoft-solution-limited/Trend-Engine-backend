@@ -59,3 +59,27 @@ def test_older_sources_are_read_from_the_sources_list():
         "· [2] 20 Nov 2026 — [B](https://b) — YouTube.")}]
 
     assert narrative.older_sources(sections, date(2026, 11, 3)) == {"1"}
+
+
+def test_a_sentence_resting_on_a_source_the_brief_does_not_count_is_dropped():
+    sections = [{"heading": "A6. Cold-season immune support", "text": (
+        "The evidence:\n· “Being immunosuppressed means…” — @drinflammation. [43]\n\n"
+        "Brand-owned, promotional and uncertain sources (shown, not counted as independent "
+        "evidence):\n· “This will wipe out your sickness” — @drewtownsel. [50] [uncertain]")}]
+    shown_only = narrative.not_counted_sources(sections)
+
+    text = narrative.checked(
+        "A creator says a formula wipes out sickness [50]. A clinician disagrees [43].",
+        {"43", "50"}, not_counted=shown_only)
+
+    assert shown_only == {"50"}
+    assert text == "A clinician disagrees [43]."
+
+
+def test_a_source_counted_elsewhere_in_the_brief_may_be_cited():
+    sections = [
+        {"heading": "A1. One", "text": "The evidence:\n· “x” [7]"},
+        {"heading": "A2. Two", "text": "Brand-owned, promotional and uncertain sources "
+                                      "(shown, not counted):\n· “y” [7] [promotional]"},
+    ]
+    assert narrative.not_counted_sources(sections) == set()

@@ -34,7 +34,7 @@ from apps.enrichment.models import ModelRun
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "narrative/2026-12-03"
+PROMPT_VERSION = "narrative/2026-12-04"
 
 INSTRUCTIONS = """You write for a brand's commercial team: plain, specific, \
 calm British English. You are given sections of a research brief that has already \
@@ -56,6 +56,9 @@ surging or a trend unless its status is "Measured rising trend".
 - Make no health or efficacy claims; report what people said as what they said.
 - Say "this month", "this week", "recently" or "now" only of sources dated inside \
 the research window the brief states; describe older sources with their dates.
+- Never build a sentence on a source listed under a "not counted" heading \
+(brand-owned, promotional, uncertain, or a passage about something else). Those \
+are shown for context only; lead with the counted evidence.
 - Do not mention internal scores, ranks, models or this process."""
 
 
@@ -109,10 +112,32 @@ def older_sources(sections: list[dict], start) -> set[str]:
     return older
 
 
+#: The headings under which a brief lists sources it shows but does not count.
+NOT_COUNTED_HEADINGS = ("Brand-owned, promotional", "Collected from posts that mention")
+
+
+def not_counted_sources(sections: list[dict]) -> set[str]:
+    """Source numbers listed only under a "not counted" heading. The cold-season
+    summary opened on "this will wipe out your sickness", from a TikTok the same
+    story listed as uncertain and not counted (dry run, 4 Dec)."""
+    shown, counted = set(), set()
+    for section in sections:
+        if section["heading"].rstrip(":").endswith("Sources"):
+            continue
+        for block in re.split(r"\n\s*\n", section["text"] or ""):
+            numbers = _allowed_numbers(block)
+            if block.lstrip().startswith(NOT_COUNTED_HEADINGS):
+                shown |= numbers
+            else:
+                counted |= numbers
+    return shown - counted
+
+
 def checked(text: str, allowed: set[str], maturity: str | None = None,
-            older: set[str] = frozenset()) -> str:
-    """Keep only sentences whose every citation is allowed, and that call
-    nothing recent on the strength of an older source; [R] is shown as nothing."""
+            older: set[str] = frozenset(), not_counted: set[str] = frozenset()) -> str:
+    """Keep only sentences whose every citation is allowed, that rest on no
+    source the brief does not count, and that call nothing recent on the
+    strength of an older source; [R] is shown as nothing."""
     from apps.scoring.recommendations import status_conflicts
 
     kept = []
@@ -122,6 +147,8 @@ def checked(text: str, allowed: set[str], maturity: str | None = None,
             continue
         cited = {c.strip() for g in groups for c in g.split(",") if c.strip()}
         if any(c != "R" and c not in allowed for c in cited):
+            continue
+        if cited & not_counted:
             continue
         if RECENT.search(_CITE.sub("", sentence)) and cited & older:
             continue
@@ -160,15 +187,16 @@ def write(sections: list[dict], *, items: list[tuple[str, str, str | None]],
     from .briefing import window_start
 
     older = older_sources(sections, window_start())
+    shown_only = not_counted_sources(sections)
     everything = _allowed_numbers(brief_text)
-    summary = checked(result.summary, everything, older=older)
+    summary = checked(result.summary, everything, older=older, not_counted=shown_only)
     paragraphs = []
     for paragraph in result.items:
         if not 1 <= paragraph.index <= len(items):
             continue
         heading, _, maturity = items[paragraph.index - 1]
         allowed = _allowed_numbers(by_heading.get(heading, ""))
-        text = checked(paragraph.text, allowed, maturity, older=older)
+        text = checked(paragraph.text, allowed, maturity, older=older, not_counted=shown_only)
         if text:
             paragraphs.append(Paragraph(index=paragraph.index, text=text))
     return Narrative(summary=summary, items=paragraphs)

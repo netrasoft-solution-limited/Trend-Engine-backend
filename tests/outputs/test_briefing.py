@@ -773,6 +773,28 @@ def test_the_lead_quote_names_the_story_and_hype_comes_last(jarrow, approved, ev
     assert briefing.quote_quality(on_topic, signal) > briefing.quote_quality(hype, signal)
 
 
+def test_a_quote_naming_the_subject_only_in_a_list_is_not_shown_as_evidence():
+    from types import SimpleNamespace
+
+    signal = SimpleNamespace(
+        title="Probiotics: mixed evidence and strain specificity versus bold bloating claims")
+    listed = SimpleNamespace(quote="I’ve tried B-complex, probiotics, zinc, L-glutamine, iron "
+                                   "bisglycinate, digestive enzymes and all, but nothing has "
+                                   "given me lasting relief.", text="")
+    about = SimpleNamespace(quote="Two probiotics from the same species can act very "
+                                  "differently, so look for the exact strain.", text="")
+
+    assert briefing.named_only_in_a_list(listed, signal)
+    assert not briefing.named_only_in_a_list(about, signal)
+
+
+def test_a_short_capitalised_name_in_the_title_is_a_story_key():
+    from types import SimpleNamespace
+
+    signal = SimpleNamespace(title="NAC promoted for liver, inflammation and mucus")
+    assert "nac" in briefing._story_keys(signal)
+
+
 def test_pictographs_are_removed_from_exported_titles():
     title = "I won't age (SAVE THIS) \U0001F9EC - #3"
     assert briefing._label(title) == "I won't age (SAVE THIS) - #3"

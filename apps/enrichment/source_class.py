@@ -46,7 +46,7 @@ from .models import Claim
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "source-class-v2"
+PROMPT_VERSION = "source-class-v3"
 
 #: Accounts that belong to supplement brands, sellers and their own product
 #: lines, matched in the account name with spaces and punctuation removed. The
@@ -100,7 +100,11 @@ comparing several, or criticising one, can still be independent.
 seller, or a caption too short to judge).
 
 A missing #ad tag does NOT make a source independent. When the evidence points \
-both ways, choose uncertain rather than independent. Give a reason of at most \
+both ways, choose uncertain rather than independent. A Reddit post comes from \
+an unnamed member of the community it names; the community name is not an \
+account. Judge the post itself: a member describing their own experience or \
+asking a question is independent unless it pushes a named product, a seller or \
+a code. Give a reason of at most \
 20 words naming what decided it (the brand, the code, the handle)."""
 
 
@@ -130,9 +134,18 @@ def tier():
     return dataclasses.replace(gate_tier(), max_output_tokens=4000)
 
 
+def _poster(item: ContentItem) -> str:
+    # A Reddit item's creator is the community it was posted in, not the
+    # poster: r/MTHFR read as an "MTHFR account" and members' posts were
+    # called uncertain (dry run, 4 Dec).
+    if item.platform == "reddit":
+        return f"a member posting in the community r/{item.creator or 'unknown'}"
+    return f"account: {item.creator or 'unknown'}"
+
+
 def _item_line(item: ContentItem) -> str:
     caption = " ".join((item.description or "").split())[:500]
-    return (f"I{item.pk} | {item.platform_label} | account: {item.creator or 'unknown'} | "
+    return (f"I{item.pk} | {item.platform_label} | {_poster(item)} | "
             f"title: {item.title[:200]} | caption: {caption}")
 
 
