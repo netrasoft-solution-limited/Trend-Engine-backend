@@ -38,7 +38,7 @@ from .models import Candidate, DiscoveredIngredient
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "stories/2026-12-05"
+PROMPT_VERSION = "stories/2026-12-05b"
 #: Subjects shown to the model, most discussed first. One call.
 MAX_SUBJECTS = 700
 MIN_ITEMS = 3
@@ -57,7 +57,10 @@ something specific, or a format replacing another. It is not one ingredient's
 mechanism, a disease treatment, or a list of studies.
 
 For each story give:
-- `title`: at most six words, in consumer language (not an ingredient name).
+- `title`: at most six words naming the need, audience, occasion or format in
+  consumer language. Never start with or centre on an ingredient: write
+  "Steadier blood sugar", not "Berberine for blood sugar"; "Staying strong
+  after 40", not "Creatine for ageing".
 - `conversation`: one or two sentences: who is talking, what they want, and
   what occasion or format is involved. Say only what the subjects show.
 - `subjects`: the numbers of every subject that belongs to it. A subject may
@@ -72,7 +75,10 @@ Rules:
 - Return between three and eight stories, the best supported first. Leave out
   anything only one or two subjects support.
 - Leave out prescription drugs, medical procedures and stories about a single
-  brand."""
+  brand, and conversations only about foods or drinks that no supplement
+  serves.
+- Two stories about the same ingredient are one story unless the people and
+  their need clearly differ."""
 
 
 class Story(BaseModel):
