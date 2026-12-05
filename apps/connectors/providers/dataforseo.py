@@ -14,6 +14,12 @@ cents. The prices are constants here and every call reports its cost, which
 
 Field names were taken from the published documentation; `_check` refuses a
 response that does not carry them rather than storing zeros.
+
+Through Treg (Mark, 5 Dec): the same calls go to `https://treg.to/call/dataforseo/
+<path>` with an `X-Treg-Token` header, and Treg relays the body both ways
+unchanged, on its own DataForSEO account. The charge comes back in the
+`X-Treg-Cost-Micro` header; Treg's own refusals (balance, caps) carry
+`X-Treg-Error: 1` and are reported as such, never retried blindly.
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 API = "https://api.dataforseo.com/v3"
+TREG_API = "https://treg.to/call/dataforseo"
 VOLUME_PRICE = Decimal("0.09")
 TRENDS_PRICE = Decimal("0.011")
 US = 2840
@@ -54,12 +61,23 @@ class TrendSeries:
 
 
 class DataForSeo:
-    def __init__(self, *, login: str, password: str, transport: Any | None = None) -> None:
-        if not (login and password):
-            raise ValueError("DataForSEO needs both a login and a password.")
-        self._auth = (login, password)
+    def __init__(self, *, login: str = "", password: str = "", treg_token: str = "",
+                 transport: Any | None = None) -> None:
+        if not treg_token and not (login and password):
+            raise ValueError("DataForSEO needs a login and password, or a Treg token.")
+        self._auth = (login, password) if not treg_token else None
+        self._treg_token = treg_token
         self._transport = transport
         self.cost_usd = Decimal(0)
+        self._charged: Decimal | None = None
+
+    @property
+    def via(self) -> str:
+        return "treg" if self._treg_token else "dataforseo"
+
+    @property
+    def _base(self) -> str:
+        return TREG_API if self._treg_token else API
 
     # ── Calls ───────────────────────────────────────────────────────────────
 
@@ -92,7 +110,10 @@ class DataForSeo:
         task = self._call("keywords_data/google_trends/explore/live", {
             "keywords": keywords, "location_code": location_code,
             "date_from": date_from.isoformat(), "date_to": date_to.isoformat(),
-            "type": "web", "item_types": ["google_trends_graph"],
+            # No item_types: the live endpoint answers 40501 Invalid Field to
+            # it, though the vendor documents it (Treg catalogue, verified
+            # Jul 2026). The graph is picked out of the items below instead.
+            "type": "web",
         }, TRENDS_PRICE)
         result = (task.get("result") or [{}])[0] or {}
         graph = next((i for i in result.get("items") or []
@@ -113,9 +134,12 @@ class DataForSeo:
     # ── Transport ───────────────────────────────────────────────────────────
 
     def _call(self, path: str, task: dict, price: Decimal) -> dict:
-        body = self._post(f"{API}/{path}", [task])
+        self._charged = None
+        body = self._post(f"{self._base}/{path}", [task])
         tasks = self._check(body)
-        self.cost_usd += Decimal(str(tasks[0].get("cost") or price))
+        charged = self._charged
+        self.cost_usd += (charged if charged is not None
+                          else Decimal(str(tasks[0].get("cost") or price)))
         return tasks[0]
 
     def _post(self, url: str, payload: list) -> dict:
@@ -123,9 +147,30 @@ class DataForSeo:
             return self._transport(url, payload)
         import httpx
 
+        if self._treg_token:
+            response = httpx.post(url, json=payload, timeout=90,
+                                  headers={"X-Treg-Token": self._treg_token})
+            return self._treg_body(response)
         response = httpx.post(url, json=payload, auth=self._auth, timeout=60)
         if response.status_code == 401:
             raise DataForSeoError("DataForSEO rejected the login or password.")
+        response.raise_for_status()
+        return response.json()
+
+    def _treg_body(self, response) -> dict:
+        """Treg's own refusal, the relayed provider error, or the body."""
+        micro = response.headers.get("X-Treg-Cost-Micro")
+        if micro and micro.isdigit():
+            self._charged = Decimal(micro) / Decimal(1_000_000)
+        if response.headers.get("X-Treg-Error") == "1":
+            try:
+                detail = response.json().get("error", "")
+            except ValueError:
+                detail = ""
+            code = response.headers.get("X-Treg-Error-Code") or detail or response.status_code
+            raise DataForSeoError(f"Treg refused the call: {code}.")
+        if response.status_code == 401:
+            raise DataForSeoError("Treg rejected the token.")
         response.raise_for_status()
         return response.json()
 

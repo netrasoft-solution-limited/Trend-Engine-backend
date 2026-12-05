@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 PROVIDER_LABEL = "Google Ads keyword data via DataForSEO"
 TRENDS_LABEL = "Google Trends via DataForSEO"
 COST_PROVIDER = "dataforseo"
+#: Through Treg the data is still DataForSEO's; the label says how it came.
+VIA_TREG = " (through Treg)"
 TERMS_PER_STORY = 2
 MAX_KEYWORDS = 60
 VOLUME_LIMITATIONS = (
@@ -47,11 +49,23 @@ VOLUME_LIMITATIONS = (
 )
 
 
+def _treg() -> AcquisitionProvider | None:
+    provider = AcquisitionProvider.objects.filter(kind=AcquisitionProvider.Kind.TREG).first()
+    if provider and provider.paused_at is None and provider.credential("token"):
+        return provider
+    return None
+
+
 def _provider() -> AcquisitionProvider | None:
-    return AcquisitionProvider.objects.filter(kind=AcquisitionProvider.Kind.DATAFORSEO).first()
+    """The provider search data comes through: Treg when it holds a token
+    (Mark, 5 Dec), otherwise a DataForSEO account."""
+    return _treg() or AcquisitionProvider.objects.filter(
+        kind=AcquisitionProvider.Kind.DATAFORSEO).first()
 
 
 def available() -> bool:
+    if _treg():
+        return True
     provider = _provider()
     return bool(
         provider and provider.paused_at is None
@@ -59,9 +73,9 @@ def available() -> bool:
     )
 
 
-def month_spend() -> Decimal:
+def month_spend(provider: str = COST_PROVIDER) -> Decimal:
     start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    total = CostEvent.objects.filter(provider=COST_PROVIDER, at__gte=start).aggregate(
+    total = CostEvent.objects.filter(provider=provider, at__gte=start).aggregate(
         t=Sum("estimated_usd"))["t"]
     return Decimal(total or 0)
 
@@ -89,13 +103,15 @@ def refresh(organization, *, actor_label: str, client=None) -> dict:
     from . import opportunities
 
     provider = _provider()
+    spend_key = provider.kind if provider else COST_PROVIDER
     cap = Decimal(provider.monthly_cap_usd or 0) if provider else Decimal(0)
-    if cap and month_spend() >= cap:
-        return {"refused": f"DataForSEO's monthly cap (${cap}) is reached."}
+    if cap and month_spend(spend_key) >= cap:
+        return {"refused": f"{provider.name}'s monthly cap (${cap}) for search data is reached."}
     keywords = keywords_for(organization)
     if not keywords:
         return {"keywords": 0}
     api = client or dataforseo_for()
+    via = VIA_TREG if getattr(api, "via", "") == "treg" else ""
     today = timezone.localdate()
 
     saved: list[Observation] = []
@@ -115,12 +131,12 @@ def refresh(organization, *, actor_label: str, client=None) -> dict:
             published_at=today, observed_at=today, topic=volume.keyword,
             metric_kind=Observation.MetricKind.SEARCH_ESTIMATE,
             metric_value=Decimal(volume.average), metric_label=label,
-            query=volume.keyword, provider=PROVIDER_LABEL, geography="US", period=period,
+            query=volume.keyword, provider=PROVIDER_LABEL + via, geography="US", period=period,
             limitations=VOLUME_LIMITATIONS
             + (f" Advertiser competition: {volume.competition.lower()}." if volume.competition
                else ""),
             entered_by=actor_label, import_batch=f"dataforseo-{today:%Y%m%d}",
-            provenance=f"DataForSEO search volume, retrieved {today:%-d %b %Y}",
+            provenance=f"DataForSEO search volume{via}, retrieved {today:%-d %b %Y}",
         ))
 
     end = today - timedelta(days=1)
@@ -134,12 +150,12 @@ def refresh(organization, *, actor_label: str, client=None) -> dict:
             continue
         saved.extend(trends_import.save(
             _readings(series), entered_by=actor_label, batch=f"dataforseo-{today:%Y%m%d}",
-            provider=TRENDS_LABEL,
-            provenance=f"DataForSEO Google Trends, retrieved {today:%-d %b %Y}",
+            provider=TRENDS_LABEL + via,
+            provenance=f"DataForSEO Google Trends{via}, retrieved {today:%-d %b %Y}",
         ))
 
     if api.cost_usd:
-        CostEvent.objects.create(provider=COST_PROVIDER, source_id="search-refresh",
+        CostEvent.objects.create(provider=spend_key, source_id="search-refresh",
                                  run_id="", units={"keywords": len(keywords)},
                                  estimated_usd=api.cost_usd)
 

@@ -74,3 +74,68 @@ def test_refresh_stores_dated_readings_and_attaches_them_without_withdrawing_app
 
 def test_without_a_provider_the_cycle_says_so():
     assert search_data.available() is False
+
+
+# ── Through Treg (Mark, 5 Dec) ─────────────────────────────────────────────
+
+
+class _Response:
+    def __init__(self, status=200, body=None, headers=None):
+        self.status_code, self._body, self.headers = status, body or {}, headers or {}
+
+    def json(self):
+        return self._body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(self.status_code)
+
+
+def test_through_treg_the_same_calls_go_to_the_gateway_without_item_types():
+    calls = []
+    api = DataForSeo(treg_token="t", transport=transport(calls))
+
+    api.trends(["spermidine"], date_from=date(2026, 11, 1), date_to=date(2026, 11, 28))
+    api.volumes(["spermidine"])
+
+    assert api.via == "treg"
+    assert calls[0][0] == ("https://treg.to/call/dataforseo/"
+                           "keywords_data/google_trends/explore/live")
+    assert "item_types" not in calls[0][1][0]
+    assert calls[1][0].endswith("/keywords_data/google_ads/search_volume/live")
+
+
+def test_treg_reports_its_own_charge_and_its_refusals():
+    api = DataForSeo(treg_token="t")
+    body = ok([{"keyword": "spermidine", "search_volume": 10, "monthly_searches": []}])
+
+    api._charged = None
+    assert api._treg_body(_Response(body=body, headers={"X-Treg-Cost-Micro": "90000"})) == body
+    assert api._charged == Decimal("0.09")
+
+    with pytest.raises(DataForSeoError, match="insufficient_balance"):
+        api._treg_body(_Response(402, {"error": "insufficient_balance"},
+                                 {"X-Treg-Error": "1"}))
+
+
+def test_a_treg_token_routes_search_data_through_treg_and_says_so(jarrow):
+    from apps.connectors.factory import dataforseo_for
+    from apps.sources.models import AcquisitionProvider
+
+    treg = AcquisitionProvider.objects.get(kind=AcquisitionProvider.Kind.TREG)
+    assert search_data.available() is False
+    treg.set_credentials({"token": "t"}, actor_label="abu")
+    treg.save()
+
+    assert search_data.available() is True
+    assert dataforseo_for().via == "treg"
+
+    with scoped(jarrow):
+        opportunities.create(jarrow, name="Spermidine", actor_label="abu")
+    calls = []
+    with scoped(jarrow):
+        search_data.refresh(jarrow, actor_label="cycle",
+                            client=DataForSeo(treg_token="t", transport=transport(calls)))
+    reading = Observation.objects.filter(query="spermidine").order_by("pk").first()
+    assert reading.provider.endswith("(through Treg)")
+    assert CostEvent.objects.filter(provider="treg").exists()

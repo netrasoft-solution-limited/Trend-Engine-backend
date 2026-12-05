@@ -124,9 +124,13 @@ def virlo_for(source: Source, *, max_calls: int = 0) -> VirloConnector:
 
 
 def dataforseo_for():
-    """Search volumes and Trends. Both secrets resolved before construction."""
+    """Search volumes and Trends: through Treg when it holds a token, otherwise
+    from a DataForSEO account. Secrets resolved before construction."""
     from .providers.dataforseo import DataForSeo
 
+    treg = AcquisitionProvider.objects.filter(kind=AcquisitionProvider.Kind.TREG).first()
+    if treg is not None and treg.paused_at is None and treg.credential("token"):
+        return DataForSeo(treg_token=treg.credential("token"))
     provider = _provider(AcquisitionProvider.Kind.DATAFORSEO)
     return DataForSeo(
         login=_credential(provider, "login"), password=_credential(provider, "password")

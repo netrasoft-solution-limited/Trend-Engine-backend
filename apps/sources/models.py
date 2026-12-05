@@ -145,6 +145,10 @@ class AcquisitionProvider(models.Model):
         VIRLO = "virlo", "Virlo"
         #: Google search volumes and Google Trends (Mark, 20 Nov).
         DATAFORSEO = "dataforseo", "DataForSEO"
+        #: A gateway to paid APIs on one token, billed per call from a prepaid
+        #: balance (Mark, 5 Dec: "continue with the Treg integration"). Used
+        #: for DataForSEO's search volumes and Trends when it has a token.
+        TREG = "treg", "Treg"
         NCBI = "ncbi", "NCBI E-utilities"
         CROSSREF = "crossref", "Crossref"
         RSS = "rss", "Direct RSS"
@@ -244,6 +248,7 @@ _ENV_OVERRIDES: dict[tuple[str, str], str] = {
     ("taddy", "user_id"): "TADDY_USER_ID",
     ("dataforseo", "login"): "DATAFORSEO_LOGIN",
     ("dataforseo", "password"): "DATAFORSEO_PASSWORD",
+    ("treg", "token"): "TREG_TOKEN",
 }
 
 
