@@ -138,8 +138,9 @@ def _poster(item: ContentItem) -> str:
     # A Reddit item's creator is the community it was posted in, not the
     # poster: r/MTHFR read as an "MTHFR account" and members' posts were
     # called uncertain (dry run, 4 Dec).
-    if item.platform == "reddit":
-        return f"a member posting in the community r/{item.creator or 'unknown'}"
+    creator = item.creator or ""
+    if item.platform == "reddit" and not creator.startswith("u/"):
+        return f"a member posting in the community r/{creator or 'unknown'}"
     return f"account: {item.creator or 'unknown'}"
 
 

@@ -161,3 +161,12 @@ def test_a_reddit_community_is_not_read_as_the_posters_account():
 
     assert "a member posting in the community r/MTHFR" in line
     assert "account: MTHFR" not in line
+
+
+def test_a_reddit_user_feed_is_still_an_account():
+    source = Source.objects.create(name="Reddit users", route=Source.Route.SOCIAL,
+                                   config={"platform": "reddit"})
+    item = ContentItem.objects.create(source=source, external_id="r2", title="We sell NMN",
+                                      creator="u/NoveraBioUS", content_hash="r2")
+
+    assert "account: u/NoveraBioUS" in source_class._item_line(item)
