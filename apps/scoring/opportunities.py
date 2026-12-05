@@ -46,7 +46,7 @@ from .models import Candidate
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "opportunity/2026-11-15"
+PROMPT_VERSION = "opportunity/2026-12-05"
 
 #: Fields an analyst edits on the candidate page.
 EDITABLE = ("opening", "why_it_matters", "test_plan", "next_step", "gate", "limits",
@@ -62,8 +62,9 @@ def split_names(text: str) -> list[str]:
 
 
 @transaction.atomic
-def create(organization, *, name: str, aliases: str = "", theme: str = "",
-           actor_label: str) -> Candidate:
+def create(organization, *, name: str, aliases: str | list = "", theme: str = "",
+           actor_label: str, kind: str = Candidate.Kind.INGREDIENT, conversation: str = "",
+           search_terms: list | None = None, claim_ids: list | None = None) -> Candidate:
     name = name.strip()
     if not name:
         raise OpportunityError("Give the candidate a name.")
@@ -71,9 +72,12 @@ def create(organization, *, name: str, aliases: str = "", theme: str = "",
         raise OpportunityError(f"{name} is already a candidate.")
     last = Candidate.objects.filter(organization=organization).order_by("-priority").first()
     candidate = Candidate.objects.create(
-        organization=organization, name=name, aliases=split_names(aliases),
+        organization=organization, name=name,
+        aliases=split_names(aliases) if isinstance(aliases, str) else
+        [a.strip() for a in aliases if a.strip()],
         theme=theme.strip(), priority=(last.priority + 1) if last else 1,
-        created_by_label=actor_label,
+        created_by_label=actor_label, kind=kind, conversation=conversation.strip(),
+        search_terms=list(search_terms or []), claim_ids=list(claim_ids or []),
     )
     _audit(organization, actor_label, f"Created candidate {name}", {"candidate_id": candidate.pk})
     check_gap(candidate, actor_label=actor_label)
@@ -89,8 +93,13 @@ def _pattern(term: str) -> re.Pattern:
 def names_candidate(text: str, candidate: Candidate) -> bool:
     """Whether these words name the candidate or one of its aliases."""
     lowered = (text or "").lower()
-    return any(_pattern(n).search(lowered) for n in [candidate.name, *candidate.aliases]
-               if n.strip())
+    return any(_pattern(n).search(lowered) for n in candidate.names if n.strip())
+
+
+def _story_claim(observation, candidate: Candidate) -> bool:
+    """A passage the story was discovered from is about it, named or not."""
+    found = re.search(r"claim C(\d+)", observation.provenance or "")
+    return bool(candidate.is_story and found and int(found.group(1)) in candidate.claim_ids)
 
 
 def excerpt_off_topic(observation, candidate: Candidate) -> bool:
@@ -99,6 +108,8 @@ def excerpt_off_topic(observation, candidate: Candidate) -> bool:
     mentioned both (Mark, 2 Dec): the quoted passage decides, not the post."""
     if not (observation.provenance or "").startswith("Collected automatically"):
         return False  # an analyst's entry says what it is about
+    if _story_claim(observation, candidate):
+        return False
     return not names_candidate(observation.excerpt, candidate)
 
 
@@ -138,10 +149,36 @@ def gap_sentence(candidate: Candidate) -> str:
     gap = candidate.gap_check or {}
     if not gap:
         return "Not yet checked against the catalogue."
+    if candidate.is_story:
+        return _story_gap_sentence(candidate, gap)
     if gap["found"]:
         names = ", ".join(sorted({f["name"] for f in gap["found"]}))
         return f"Found in {len(gap['found'])} of {gap['listings']} listings: {names}."
     return f"Not found in the titles, terms or notes of {gap['listings']} listings."
+
+
+def _story_gap_sentence(candidate: Candidate, gap: dict) -> str:
+    """Which of a story's ingredients the range already names, and which it
+    does not: the story may be an existing-product one, a gap, or a format."""
+    by_term: dict[str, list[str]] = {}
+    for f in gap["found"]:
+        by_term.setdefault(f["term"].lower(), []).append(f["name"])
+    sold, missing = [], []
+    for name in candidate.names:
+        listings = by_term.get(name.lower())
+        if listings:
+            shown = ", ".join(sorted(set(listings))[:3])
+            more = len(set(listings)) - 3
+            sold.append(f"{name} ({shown}{f' and {more} more' if more > 0 else ''})")
+        else:
+            missing.append(name)
+    parts = []
+    if sold:
+        parts.append("Already named in the range: " + "; ".join(sold) + ".")
+    if missing:
+        parts.append(f"Not found in the titles, terms or notes of {gap['listings']} listings: "
+                     + ", ".join(missing) + ".")
+    return " ".join(parts) or "No supporting ingredient to check."
 
 
 def suggest_adjacent(candidate: Candidate, limit: int = 4) -> list[str]:
@@ -250,8 +287,10 @@ def collect(candidate: Candidate, *, actor_label: str) -> list[int]:
     """
     from datetime import timedelta
 
-    names = [candidate.name, *candidate.aliases]
-    patterns = [_pattern(n) for n in names if n.strip()]
+    patterns = [_pattern(n) for n in candidate.names if n.strip()]
+    # A story starts from the claims it was discovered from (Mark, 2 Dec:
+    # consumer stories, with ingredients as support).
+    own = set(candidate.claim_ids or []) if candidate.is_story else set()
     since = timezone.now() - timedelta(days=COLLECT_DAYS)
     # By publication date: an item found this week can be months old, and
     # collecting on discovery date let pre-window posts in (Mark, 15 Nov).
@@ -268,7 +307,8 @@ def collect(candidate: Candidate, *, actor_label: str) -> list[int]:
         # The quoted words must name the candidate: they are what the brief
         # shows (Mark, 2 Dec: a spermidine quote counted for berberine).
         quoted = (claim.shown_quote or claim.quote or "").lower()
-        if claim.content_item_id not in best and any(p.search(quoted) for p in patterns):
+        if claim.content_item_id not in best and (
+                claim.pk in own or any(p.search(quoted) for p in patterns)):
             best[claim.content_item_id] = claim
 
     today = timezone.localdate()
@@ -281,7 +321,8 @@ def collect(candidate: Candidate, *, actor_label: str) -> list[int]:
         # gives each the passage about it, not the first one quoted.
         existing = next(
             (o for o in Observation.objects.filter(provenance__startswith=f"{marker};")
-             if names_candidate(o.excerpt, candidate)),
+             if names_candidate(o.excerpt, candidate)
+             or o.provenance.endswith(f"claim C{claim.pk}")),
             None,
         )
         if existing is None:
@@ -414,7 +455,8 @@ class ProposedOpportunity(BaseModel):
 
 INSTRUCTIONS = """\
 You are a commercial analyst at Pure Play Ecommerce Consulting assessing whether
-a supplement brand should test a new ingredient. You are given the candidate,
+a supplement brand should test a new ingredient, or act on a consumer story. You
+are given the candidate,
 the catalogue gap check, the listings it would sit beside, and numbered
 observations (O-numbers), each with its date, kind of figure and labels.
 
@@ -435,14 +477,28 @@ Rules:
   OLDER and UNDATED ones are background: never describe them as recent. A
   search figure marked "not fresh" must be given with the date it was
   retrieved and never presented as current research.
+- A consumer story is a need, audience, occasion or format. Lead with what
+  people are trying to do; the ingredients support the story. The opening may
+  be an existing product, a clearer format or use occasion, a gap, or a return
+  to a category; say which the catalogue line supports. "Keep on watch"
+  (test type monitor) is a valid answer when the evidence is thin.
 """
 
 
 def _render(candidate: Candidate, observations: list[Observation]) -> str:
+    if candidate.is_story:
+        head = [
+            f"Consumer story: {candidate.name}. {candidate.conversation}",
+            f"Supporting ingredients and formats: {', '.join(candidate.aliases) or 'none named'}",
+            f"Shopper search queries: {', '.join(candidate.search_terms) or 'none yet'}",
+        ]
+    else:
+        head = [f"Candidate: {candidate.name}"
+                + (f" (also sold as {', '.join(candidate.aliases)})" if candidate.aliases
+                   else "")]
     lines = [
         f"Client: {candidate.organization.name}",
-        f"Candidate: {candidate.name}"
-        + (f" (also sold as {', '.join(candidate.aliases)})" if candidate.aliases else ""),
+        *head,
         f"Catalogue: {gap_sentence(candidate)}",
         f"Would sit beside: {', '.join(candidate.adjacent) or 'not chosen'}",
         f"Research window: {timezone.localdate() - timedelta(days=COLLECT_DAYS)} to "

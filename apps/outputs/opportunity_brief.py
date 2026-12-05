@@ -123,12 +123,14 @@ def channel_counts(c: Candidate) -> OrderedDict:
 
 
 def approved_candidates(organization) -> list[Candidate]:
-    return list(
+    found = list(
         Candidate.objects.filter(organization=organization, approved_at__isnull=False)
         .exclude(status=Candidate.Status.REJECTED)
         .prefetch_related("observations")
         .order_by("priority", "name")
     )
+    # Consumer stories lead; ingredient dossiers support or wait (Mark, 2 Dec).
+    return sorted(found, key=lambda c: not c.is_story)
 
 
 def sections_for(organization) -> Brief:
@@ -466,6 +468,11 @@ def _candidate(organization, n: int, c: Candidate, sources) -> dict:
         f" It would sit beside {', '.join(c.adjacent)} in the {organization.name} range."
         if c.adjacent else ""
     )
+    if c.is_story:
+        parts.append(
+            f"The conversation. {c.conversation}"
+            + (f" Supported by: {', '.join(c.aliases)}." if c.aliases else "")
+        )
     parts.append(
         f"The opportunity. {_cited(c.opening, c, sources)}{beside} {opportunities.gap_sentence(c)}"
     )

@@ -53,18 +53,20 @@
       <span class="state">{% if discovered %}found {{ discovered.0.discovered_at|date:"j M Y, H:i" }} UTC · {{ discovered.0.window_start|date:"j M" }}–{{ discovered.0.window_end|date:"j M Y" }}{% else %}not run yet{% endif %}</span>
     </div>
     <p class="note">
-      Ingredients raised in the window's collected, non-promotional conversations that the
-      live catalogue does not name and no candidate covers. Counts are distinct items and
-      creators. One model call names the ingredients; the counts come from the claims.
+      Consumer stories (a need, audience, occasion or format, with the ingredients that
+      support it) and ingredients the live catalogue does not name, from the window's
+      collected, non-promotional conversations. Nothing here is a candidate until added.
+      The model groups the subjects; the counts of items, creators and channels come from
+      the claims.
     </p>
     {% if discovered %}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Ingredient</th><th class="num">Items</th><th class="num">Creators</th><th>Channels</th><th>Raised as</th><th></th></tr></thead>
+          <thead><tr><th>Story or ingredient</th><th class="num">Items</th><th class="num">Creators</th><th>Channels</th><th>Raised as</th><th></th></tr></thead>
           <tbody>
             {% for d in discovered %}
               <tr>
-                <td>{{ d.name }}</td>
+                <td>{% if d.kind == "story" %}<strong>{{ d.name }}</strong><br><span class="muted">Consumer story. {{ d.conversation }}{% if d.ingredients %} Supported by: {{ d.ingredients|join:", " }}.{% endif %}{% if d.search_terms %} Searches: {{ d.search_terms|join:"; " }}.{% endif %}</span>{% else %}{{ d.name }}{% endif %}</td>
                 <td class="num">{{ d.items }}</td>
                 <td class="num">{{ d.creators }}</td>
                 <td class="muted">{{ d.channels|join:", " }}</td>

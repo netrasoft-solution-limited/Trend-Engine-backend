@@ -86,7 +86,10 @@ def keywords_for(organization) -> list[str]:
     for candidate in Candidate.objects.filter(organization=organization).exclude(
         status=Candidate.Status.REJECTED
     ):
-        words.append(candidate.name.lower())
+        if candidate.is_story:
+            words.extend(t.lower() for t in candidate.search_terms)
+        else:
+            words.append(candidate.name.lower())
     approved = Recommendation.objects.filter(
         organization=organization, state=Recommendation.State.APPROVED
     ).values_list("signal_id", flat=True)
@@ -163,7 +166,7 @@ def refresh(organization, *, actor_label: str, client=None) -> dict:
     for candidate in Candidate.objects.filter(organization=organization).exclude(
         status=Candidate.Status.REJECTED
     ):
-        names = {n.lower() for n in candidate.names}
+        names = {n.lower() for n in [*candidate.names, *candidate.search_terms]}
         mine = [o.pk for o in saved if o.query.lower() in names]
         if mine:
             done, _ = opportunities.attach(candidate, mine, actor_label=actor_label)

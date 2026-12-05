@@ -306,12 +306,18 @@ def recommend(cycle: ResearchCycle, record: dict) -> dict:
 
 
 def discover(cycle: ResearchCycle, record: dict) -> dict:
-    from apps.scoring import discovery, opportunities
+    from apps.scoring import discovery, opportunities, stories
     from apps.scoring.models import Candidate
     from apps.tenancy.context import scoped
 
     with scoped(cycle.organization):
         found = discovery.discover(cycle.organization, actor_label=f"research cycle {cycle.pk}")
+        try:
+            told = stories.discover(cycle.organization,
+                                    actor_label=f"research cycle {cycle.pk}")
+        except Exception as exc:  # stories are a proposal list; ingredients still stand
+            logger.warning("Story discovery failed for cycle %s: %s", cycle.pk, exc)
+            told = None
         refreshed = {}
         for candidate in Candidate.objects.filter(organization=cycle.organization).exclude(
             status=Candidate.Status.REJECTED
@@ -319,11 +325,13 @@ def discover(cycle: ResearchCycle, record: dict) -> dict:
             new = opportunities.collect(candidate, actor_label=f"research cycle {cycle.pk}")
             if new:
                 refreshed[candidate.name] = len(new)
+    stories_said = (f"{len(told)} consumer stor{'y' if len(told) == 1 else 'ies'} proposed"
+                    if told is not None else "story discovery failed (see the log)")
     return {
-        "counts": {"proposed": len(found), "refreshed": refreshed},
+        "counts": {"proposed": len(found), "stories": len(told or []), "refreshed": refreshed},
         "detail": (
-            f"{len(found)} ingredient(s) the catalogue lacks proposed; new current evidence "
-            "attached to "
+            f"{len(found)} ingredient(s) the catalogue lacks proposed; {stories_said}; "
+            "new current evidence attached to "
             + (", ".join(f"{k} (+{v})" for k, v in refreshed.items()) or "no candidate")
             + "."
         ),

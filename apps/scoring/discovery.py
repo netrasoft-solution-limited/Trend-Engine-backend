@@ -39,7 +39,7 @@ from .models import Candidate, DiscoveredIngredient
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "discovery/2026-11-15"
+PROMPT_VERSION = "discovery/2026-12-05"
 WINDOW_DAYS = 30
 #: Subjects sent to the model, most discussed first. Subjects are specific
 #: ("berberine and insulin sensitivity"), so most are raised by one item and
@@ -64,6 +64,8 @@ acid, a fibre.
   "urolithin-a" and "Urolithin A (Mitopure)" are "Urolithin A".
 - Keep specific forms apart when the form is the point: "Magnesium glycinate"
   and "Magnesium L-threonate" are different ingredients.
+- A standard form or a delivery format is the same ingredient: "creatine
+  monohydrate", "creatine gummies" and "creatine" are all "Creatine".
 - Leave out foods and diets (pomegranate, yogurt, fasting), drugs and
   hormones given by prescription, conditions, behaviours, brands, and generic
   categories ("supplements", "probiotics", "vitamins", "protein").
@@ -124,6 +126,35 @@ def _sold(name: str, catalogue: list[str]) -> bool:
     return any(pattern.search(text) for text in catalogue)
 
 
+#: Words that name a standard form or a delivery format, not a different
+#: ingredient. "Creatine" and "Creatine monohydrate" were proposed separately
+#: (Mark, 2 Dec: "creatine aliases listed separately"). Salts and chelates
+#: such as citrate or glycinate are left alone: there the form is the point.
+FORM_WORDS = {
+    "monohydrate", "anhydrous", "hcl", "hydrochloride", "powder", "powders", "gummy",
+    "gummies", "capsule", "capsules", "tablet", "tablets", "chewable", "chewables",
+    "supplement", "supplements", "supplementation", "extract", "extracts", "mushroom",
+}
+
+
+def base_name(name: str) -> str:
+    """The name without form and format words: "Creatine monohydrate" → "Creatine"."""
+    words = name.split()
+    kept = [w for w in words if w.lower().strip("(),") not in FORM_WORDS]
+    return " ".join(kept) if kept else name
+
+
+def merge_forms(named: dict[str, tuple[str, set[int]]]) -> dict[str, tuple[str, set[int]]]:
+    """Fold each ingredient into its base name, keeping every subject."""
+    merged: dict[str, tuple[str, set[int]]] = {}
+    for key in sorted(named, key=len):
+        shown, ids = named[key]
+        base = base_name(shown)
+        target = merged.setdefault(base.lower(), (base, set()))
+        target[1].update(ids)
+    return merged
+
+
 def discover(organization, *, client: LLMClient | None = None,
              actor_label: str = "system") -> list[DiscoveredIngredient]:
     """Propose ingredients for this client from the current window. One call."""
@@ -154,6 +185,7 @@ def discover(organization, *, client: LLMClient | None = None,
             shown, ids = named_subjects.setdefault(name.lower(), (name, set()))
             ids.update(first + i for i in named.subjects if 1 <= i <= len(chunk))
 
+    named_subjects = merge_forms(named_subjects)
     catalogue = _catalogue_text(organization)
     known = _known(organization)
     proposals = []
@@ -183,7 +215,8 @@ def discover(organization, *, client: LLMClient | None = None,
 def _save(organization, proposals, numbered, subject_count, start, end, now, actor_label):
     # One list per run: the previous unassessed proposals are replaced.
     DiscoveredIngredient.objects.filter(
-        organization=organization, status=DiscoveredIngredient.Status.NEW
+        organization=organization, status=DiscoveredIngredient.Status.NEW,
+        kind=Candidate.Kind.INGREDIENT,
     ).delete()
     found = [
         DiscoveredIngredient.objects.create(
@@ -216,25 +249,35 @@ def _save(organization, proposals, numbered, subject_count, start, end, now, act
 
 def latest(organization) -> list[DiscoveredIngredient]:
     """The most recent run's proposals that are still open or were added."""
-    newest = (
-        DiscoveredIngredient.objects.filter(organization=organization)
-        .order_by("-discovered_at").first()
-    )
-    if newest is None:
-        return []
-    return list(
-        DiscoveredIngredient.objects.filter(
-            organization=organization, discovered_at=newest.discovered_at
-        ).exclude(status=DiscoveredIngredient.Status.DISMISSED).order_by("-items", "name")
-    )
+    out = []
+    for kind in (Candidate.Kind.STORY, Candidate.Kind.INGREDIENT):
+        newest = (
+            DiscoveredIngredient.objects.filter(organization=organization, kind=kind)
+            .order_by("-discovered_at").first()
+        )
+        if newest is not None:
+            out += list(
+                DiscoveredIngredient.objects.filter(
+                    organization=organization, kind=kind, discovered_at=newest.discovered_at
+                ).exclude(status=DiscoveredIngredient.Status.DISMISSED).order_by("-items", "name")
+            )
+    return out
 
 
 def add_as_candidate(found: DiscoveredIngredient, *, actor_label: str) -> Candidate:
     """Make a proposal a candidate, with its current evidence collected."""
-    candidate = opportunities.create(
-        found.organization, name=found.name, actor_label=actor_label,
-        theme=", ".join(found.subjects[:3]),
-    )
+    if found.kind == Candidate.Kind.STORY:
+        candidate = opportunities.create(
+            found.organization, name=found.name, actor_label=actor_label,
+            kind=Candidate.Kind.STORY, aliases=found.ingredients,
+            conversation=found.conversation, search_terms=found.search_terms,
+            claim_ids=found.claim_ids, theme=found.conversation[:200],
+        )
+    else:
+        candidate = opportunities.create(
+            found.organization, name=found.name, actor_label=actor_label,
+            theme=", ".join(found.subjects[:3]),
+        )
     opportunities.collect(candidate, actor_label=actor_label)
     found.status = DiscoveredIngredient.Status.ADDED
     found.candidate = candidate

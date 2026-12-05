@@ -7,6 +7,11 @@
     {{ candidate.get_status_display }} · priority {{ candidate.priority }}
     {% if candidate.is_approved %} · approved by {{ candidate.approved_by_label }} {{ candidate.approved_at|date:"j M Y H:i" }}{% endif %}
   </p>
+  {% if candidate.is_story %}
+    <p class="note"><strong>Consumer story.</strong> {{ candidate.conversation }}
+      {% if candidate.aliases %}Supported by: {{ candidate.aliases|join:", " }}.{% endif %}
+      {% if candidate.search_terms %}Search queries refreshed with search data: {{ candidate.search_terms|join:"; " }}.{% endif %}</p>
+  {% endif %}
 
   <div class="grid2">
     <div class="card">

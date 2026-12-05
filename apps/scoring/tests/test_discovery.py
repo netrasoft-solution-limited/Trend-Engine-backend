@@ -57,7 +57,9 @@ def test_ingredients_the_catalogue_lacks_are_proposed_and_sold_ones_are_not(jarr
     with scoped(jarrow):
         found = discovery.discover(jarrow, client=LLMClient(transport=transport))
 
-    assert [d.name for d in found] == ["Creatine monohydrate"], "sold and known ones left out"
+    # Named by its base: "creatine" and "creatine monohydrate" were proposed
+    # separately (Mark, 2 Dec).
+    assert [d.name for d in found] == ["Creatine"], "sold and known ones left out"
     creatine = found[0]
     assert (creatine.items, creatine.creators, creatine.channels) == (3, 3, ["podcast"])
 
@@ -82,3 +84,16 @@ def test_a_proposal_becomes_a_candidate_with_its_evidence(jarrow):
 
     assert candidate.name == "Creatine monohydrate"
     assert found.status == DiscoveredIngredient.Status.ADDED and found.candidate == candidate
+
+
+def test_forms_and_formats_fold_into_one_ingredient_but_salts_stay_apart():
+    merged = discovery.merge_forms({
+        "creatine": ("Creatine", {1}),
+        "creatine monohydrate": ("Creatine monohydrate", {2}),
+        "creatine gummies": ("Creatine gummies", {3}),
+        "magnesium citrate": ("Magnesium citrate", {4}),
+        "magnesium glycinate": ("Magnesium glycinate", {5}),
+    })
+
+    assert merged["creatine"] == ("Creatine", {1, 2, 3})
+    assert "magnesium citrate" in merged and "magnesium glycinate" in merged

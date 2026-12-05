@@ -19,7 +19,7 @@ from apps.enrichment.llm.costs import CostCapExceeded
 from apps.intelligence import review
 from apps.tenancy.context import scoped
 
-from . import benchmark, discovery, opportunities
+from . import benchmark, discovery, opportunities, stories
 from .models import BenchmarkAnswer, Candidate, DiscoveredIngredient
 from .views_review import _actor, _organization
 
@@ -223,10 +223,12 @@ def _discovery_action(request, organization, action):
         try:
             if action == "discover.run":
                 found = discovery.discover(organization, actor_label=actor)
+                told = stories.discover(organization, actor_label=actor)
                 messages.success(
                     request,
-                    f"Discovery proposed {len(found)} ingredient(s) not in the catalogue."
-                    if found else "Discovery found no ingredient the catalogue lacks.",
+                    f"Discovery proposed {len(told)} consumer stor"
+                    f"{'y' if len(told) == 1 else 'ies'} and {len(found)} ingredient(s) "
+                    f"not in the catalogue.",
                 )
             else:
                 found = get_object_or_404(

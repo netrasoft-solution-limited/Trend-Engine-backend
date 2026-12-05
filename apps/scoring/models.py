@@ -282,9 +282,23 @@ class Candidate(TenantScopedModel):
         ABSENT = "absent", "Client confirms not in range or pipeline"
         PRESENT = "present", "Client says already in range or pipeline"
 
+    class Kind(models.TextChoices):
+        INGREDIENT = "ingredient", "Ingredient"
+        #: A consumer conversation (Mark, 2 Dec: "everyday fibre, strength
+        #: after 40, energy beyond coffee"), with ingredients as support.
+        STORY = "story", "Consumer story"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.INGREDIENT)
     name = models.CharField(max_length=120)
     #: Other names the ingredient is sold under; the gap check searches all.
+    #: For a story: the ingredients and formats that support it.
     aliases = models.JSONField(default=list, blank=True)
+    #: A story's conversation in a sentence or two: who, what need, what occasion.
+    conversation = models.TextField(blank=True)
+    #: Exact Google queries a shopper would type, refreshed with search data.
+    search_terms = models.JSONField(default=list, blank=True)
+    #: The claims the story was discovered from; its first evidence.
+    claim_ids = models.JSONField(default=list, blank=True)
     #: Words that place it in the range ("healthy aging"), used to suggest
     #: adjacent listings.
     theme = models.CharField(max_length=200, blank=True)
@@ -340,8 +354,15 @@ class Candidate(TenantScopedModel):
         return self.approved_at is not None
 
     @property
+    def is_story(self) -> bool:
+        return self.kind == self.Kind.STORY
+
+    @property
     def names(self) -> list[str]:
-        return [self.name, *(a for a in self.aliases if a.strip())]
+        """What evidence must name. A story's title is a label, not words people
+        use, so its supporting ingredients and formats stand for it."""
+        others = [a for a in self.aliases if a.strip()]
+        return others if self.is_story and others else [self.name, *others]
 
 
 class BenchmarkAnswer(TenantScopedModel):
@@ -388,7 +409,13 @@ class DiscoveredIngredient(TenantScopedModel):
         ADDED = "added", "Added as a candidate"
         DISMISSED = "dismissed", "Dismissed"
 
+    kind = models.CharField(max_length=20, choices=Candidate.Kind.choices,
+                            default=Candidate.Kind.INGREDIENT)
     name = models.CharField(max_length=120)
+    #: A story's conversation, supporting ingredients and search queries.
+    conversation = models.TextField(blank=True)
+    ingredients = models.JSONField(default=list, blank=True)
+    search_terms = models.JSONField(default=list, blank=True)
     #: Distinct collected items, creators and channels that discuss it.
     items = models.PositiveIntegerField(default=0)
     creators = models.PositiveIntegerField(default=0)
