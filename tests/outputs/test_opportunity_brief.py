@@ -83,7 +83,7 @@ def test_the_brief_has_the_delivered_sections_in_priority_order(jarrow):
     summary = text["Decision summary"]
     assert "Our recommendation. Start with Spermidine." in summary
     assert "| 1 | Spermidine | Test now | Spermidine opening. | Test formats. |" in summary
-    assert "None of the 2 was found" in summary
+    assert "None of the 2 are named in the titles, terms or notes" in summary
     assert "not a launch recommendation" in summary
     assert "| Spermidine | spermidine | 14,800 | US |" in text["Appendix C: Search demand"]
     assert "must not be added together" in text["Appendix C: Search demand"]

@@ -20,7 +20,6 @@ from apps.scoring.models import Candidate
 from .briefing import (
     REFERENCE_TYPES,
     REVIEW_STATUS,
-    SEARCH_LIMITS,
     Brief,
     _cell,
     _cite,
@@ -32,6 +31,7 @@ from .briefing import (
     observation_is_promotional,
     observation_line,
     research_window,
+    search_limits,
     window_sentence,
 )
 from .services import DraftingError
@@ -199,6 +199,24 @@ def _listings(candidates) -> int:
     return max((c.gap_check.get("listings", 0) for c in candidates), default=0)
 
 
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _reviewed(organization, candidates) -> str:
+    """"3 consumer stories (…) and 1 ingredient Jarrow does not appear to sell (…)"."""
+    stories = [c for c in candidates if c.is_story]
+    ingredients = [c for c in candidates if not c.is_story]
+    parts = []
+    if stories:
+        parts.append(f"{_count(len(stories), 'consumer story', 'consumer stories')} "
+                     f"({_names(stories)}), with the ingredients that support them")
+    if ingredients:
+        parts.append(f"{_count(len(ingredients), 'ingredient', 'ingredients')} "
+                     f"{organization.name} does not appear to sell ({_names(ingredients)})")
+    return " and ".join(parts)
+
+
 def _about(organization, candidates, sources, note) -> dict:
     observed = [o for c in candidates for o in c.observations.all()]
     for o in observed:
@@ -207,14 +225,23 @@ def _about(organization, candidates, sources, note) -> dict:
         "heading": "About this brief",
         "text": (
             f"This brief looks beyond the current {organization.name} range. We reviewed "
-            f"{len(candidates)} ingredient(s) {organization.name} does not appear to sell "
-            f"({_names(candidates)}) against podcast, video, social, Reddit and search "
-            f"signals, and ranked them for commercial testing. {window_sentence(sources)}\n\n"
+            f"{_reviewed(organization, candidates)} against podcast, video, social, Reddit "
+            f"and search signals, and ranked them for commercial testing. "
+            f"{window_sentence(sources)}\n\n"
             f"The ranking is our commercial judgment within this review. It is not a "
             f"market-size ranking. Every observation is linked to a dated source, listed in "
             f"full at the end.\n\n{note}\n\n{REVIEW_STATUS}"
         ),
     }
+
+
+def _reviewed_count(candidates) -> str:
+    stories = sum(1 for c in candidates if c.is_story)
+    ingredients = len(candidates) - stories
+    parts = ([_count(stories, "consumer story", "consumer stories")] if stories else []) + (
+        [_count(ingredients, "candidate ingredient", "candidate ingredients")]
+        if ingredients else [])
+    return " and ".join(parts)
 
 
 def _summary(organization, candidates, note, sources) -> dict:
@@ -229,10 +256,13 @@ def _summary(organization, candidates, note, sources) -> dict:
             f"{_cell(c.next_step)} |"
         )
     pending = [c.name for c in candidates if c.internal_check == Candidate.InternalCheck.PENDING]
+    found = len(candidates) - len(absent)
     gap = (
-        f"{'None' if len(absent) == len(candidates) else f'{len(absent)}'} of the "
-        f"{len(candidates)} was found in the titles, terms or notes of the {listings} "
-        f"{organization.name} listings."
+        f"{'None' if not found else found} of the {len(candidates)} "
+        f"{'is' if found == 1 else 'are'} named in the titles, terms or notes of the "
+        f"{listings} {organization.name} listings"
+        + ("; for a story, that means at least one supporting ingredient is."
+           if any(c.is_story for c in candidates) else ".")
     )
     confirm = (
         f" {organization.name} should confirm retail-only products and its development "
@@ -244,7 +274,7 @@ def _summary(organization, candidates, note, sources) -> dict:
     )
     step = lead.next_step.rstrip(".")
     step = step[:1].lower() + step[1:]
-    if lead.status == Candidate.Status.MONITOR:
+    if lead.status == Candidate.Status.MONITOR or lead.test_type == Candidate.TestType.MONITOR:
         # Nothing is ready to test, so there is no budget to ask for: "Start
         # with a Spermidine monitor" read as a product (Mark would ask which).
         recommendation = f"Keep {lead.name} on watch first; it is not ready to test yet."
@@ -284,8 +314,8 @@ def _summary(organization, candidates, note, sources) -> dict:
         "text": (
             f"Our recommendation. {recommendation} "
             f"{_first_sentence(_cited(lead.why_it_matters, lead, sources)) or lead.opening}\n\n"
-            f"{len(candidates)} candidate ingredient(s) reviewed · {len(absent)} of "
-            f"{len(candidates)} not found in {listings} listings.\n\n"
+            f"{_reviewed_count(candidates)} reviewed · {len(absent)} of "
+            f"{len(candidates)} with nothing in the {listings} listings.\n\n"
             + "\n\n".join(blocks)
             + "\n\n" + "\n".join(lines)
             + f"\n\n{gap}{confirm}\n\n"
@@ -342,30 +372,39 @@ def _what_changed(organization, candidates) -> dict:
 
 
 def _discovered(organization) -> dict | None:
-    """Ingredients surfaced from the window's conversations that the catalogue
-    lacks and no candidate covers (Mark, 15 Nov: show discovery beyond a fixed list)."""
+    """Stories and ingredients surfaced from the window's conversations that no
+    candidate covers (Mark, 15 Nov: show discovery beyond a fixed list)."""
     from apps.scoring import discovery
 
     found = [d for d in discovery.latest(organization) if d.status == d.Status.NEW]
     if not found:
         return None
-    lines = ["| Ingredient | Independent items | Creators | Channels | Status |"]
-    for d in found:
-        lines.append(
-            f"| {_cell(d.name)} | {d.items} | {d.creators} | {_cell(', '.join(d.channels))} | "
-            f"{_cell(d.get_status_display())} |"
-        )
-    when = found[0].discovered_at
-    return {
-        "heading": "Other ingredients surfaced this window",
-        "text": (
-            f"Found automatically on {when:%-d %B %Y} from the window's collected, "
-            f"non-promotional conversations: ingredients discussed that do not appear in the "
-            f"{organization.name} catalogue and are not among the candidates above. Counts are "
-            f"distinct items and creators. These are not yet assessed; one is added as a "
-            f"candidate only after an analyst reviews it.\n\n" + "\n".join(lines)
-        ),
-    }
+    parts = [
+        "Found automatically from the window's collected, non-promotional conversations, "
+        "and not among the candidates above. Counts are distinct items and creators. These "
+        "are not yet assessed; one becomes a candidate only after an analyst reviews it."
+    ]
+    stories = [d for d in found if d.kind == Candidate.Kind.STORY]
+    ingredients = [d for d in found if d.kind != Candidate.Kind.STORY]
+    if stories:
+        lines = ["| Consumer story | Supported by | Independent items | Creators | Channels |"]
+        for d in stories:
+            lines.append(
+                f"| {_cell(d.name)} | {_cell(', '.join(d.ingredients))} | {d.items} | "
+                f"{d.creators} | {_cell(', '.join(d.channels))} |"
+            )
+        parts.append(f"Consumer stories (found {stories[0].discovered_at:%-d %B %Y}):\n\n"
+                     + "\n".join(lines))
+    if ingredients:
+        lines = ["| Ingredient not in the catalogue | Independent items | Creators | Channels |"]
+        for d in ingredients:
+            lines.append(
+                f"| {_cell(d.name)} | {d.items} | {d.creators} | {_cell(', '.join(d.channels))} |"
+            )
+        parts.append(f"Ingredients (found {ingredients[0].discovered_at:%-d %B %Y}):\n\n"
+                     + "\n".join(lines))
+    return {"heading": "Other stories and ingredients surfaced this window",
+            "text": "\n\n".join(parts)}
 
 
 def _figure(o: Observation) -> str:
@@ -410,7 +449,7 @@ def _search_demand(candidates, sources) -> dict:
                if not any(o.source_type in SEARCH_TYPES for o in c.observations.all())]
     if without:
         parts.append(f"No search data of any kind for: {', '.join(without)}.")
-    parts.append(SEARCH_LIMITS)
+    parts.append(search_limits())
     parts.extend(collection_outages())
     return {"heading": "Search demand", "text": "\n\n".join(parts)}
 
@@ -527,9 +566,8 @@ def _reading() -> dict:
             "· Social engagement is cumulative from posting to the date observed.\n"
             "· Advertisements and brand content show response to marketing, not independent "
             "demand, and are labelled wherever they appear.\n"
-            "· Monthly keyword volumes need a paid keyword tool, which is not in use; any "
-            "estimate shown is labelled with the date it was retrieved and its source. Search "
-            "interest is Google Trends relative interest, from Google's own export.\n"
+            "· Every search figure is labelled with its query, provider, period and the date "
+            "it was retrieved. Search interest is Google Trends relative interest.\n"
             "· Instagram Reels are read from captions and comments only, never their speech. "
             "Reddit's public feed carries no score or comment count.\n"
             "· Observations are targeted examples, entered by an analyst or collected "

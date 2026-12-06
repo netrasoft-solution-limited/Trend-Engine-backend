@@ -837,7 +837,7 @@ def coverage_gaps(items) -> str:
     if "reddit" in present:
         lines.append("Reddit's public feed carries no score or comment count, so none is shown.")
     lines.extend(collection_outages())
-    lines.append(SEARCH_LIMITS)
+    lines.append(search_limits())
     return " ".join(lines)
 
 
@@ -866,14 +866,26 @@ def collection_outages() -> list[str]:
     return out
 
 
-#: Said wherever a brief describes what search evidence it can and cannot have.
-SEARCH_LIMITS = (
-    "Monthly keyword volumes need a paid keyword tool, which is not in use; any volume "
-    "estimate shown keeps the date it was retrieved and is not fresh research. Google Trends "
-    "has no official API and refuses automated requests from our server, so Trends readings "
-    "come from Google's own export, with the exact periods compared. TikTok Shop sales are "
-    "not collected."
-)
+def search_limits() -> str:
+    """Said wherever a brief describes what search evidence it can and cannot
+    have, from the provider's real state: Treg was built on 5 Dec and the brief
+    still said "needs a paid keyword tool, which is not in use"."""
+    from apps.scoring import search_data
+
+    if search_data.available():
+        provider = search_data._provider()
+        via = " through Treg" if provider and provider.kind == "treg" else ""
+        return (
+            f"Search volumes (Google Ads estimates) and Google Trends come from DataForSEO{via} "
+            "and are refreshed in each research cycle; every reading keeps its query, period "
+            "and retrieval date. TikTok Shop sales are not collected."
+        )
+    return (
+        "Search volumes and Google Trends come through Treg (DataForSEO's data). The "
+        "connection is built but not yet switched on, because its access token has not been "
+        "entered; until it is, any reading shown keeps the date it was retrieved and is not "
+        "fresh research. TikTok Shop sales are not collected."
+    )
 
 
 def _approvals(organization, developments, profiles) -> str:
