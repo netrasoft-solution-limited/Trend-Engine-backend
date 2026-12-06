@@ -222,3 +222,17 @@ def test_only_a_freshly_retrieved_trends_reading_counts_as_current_search(jarrow
         text["Appendix B: What is corroborated across channels"]
     )
     assert "(not current: retrieved 1 Oct 2026)" in text["Appendix C: Search demand"]
+
+
+def test_the_drafting_labels_are_not_printed_in_capitals():
+    from types import SimpleNamespace
+
+    from apps.outputs.opportunity_brief import _cited
+
+    class NoObservations:
+        def all(self):
+            return []
+
+    candidate = SimpleNamespace(observations=NoObservations())
+    assert _cited("Four CURRENT videos and one OLDER post.", candidate, {}) == (
+        "Four current videos and one older post.")

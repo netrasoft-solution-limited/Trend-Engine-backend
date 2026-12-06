@@ -187,6 +187,10 @@ def _cited(text: str, candidate: Candidate, sources) -> str:
     text = re.sub(r"\(\s*(O\d+(?:\s*,\s*O\d+)*)\s*\)",
                   lambda m: re.sub(r"\s*,\s*", " ", m.group(1)), text or "")
     text = re.sub(r"\bO(\d+)\b", swap, text)
+    # The drafting prompt's labels are not the client's words: "Four CURRENT
+    # videos" reached the 6 Dec memo.
+    text = re.sub(r"\b(CURRENT|OLDER|UNDATED|PROMOTIONAL)\b", lambda m: m.group(1).lower(),
+                  text)
     return re.sub(r"\s+([.,;])", r"\1", re.sub(r"[ \t]{2,}", " ", text)).strip()
 
 
