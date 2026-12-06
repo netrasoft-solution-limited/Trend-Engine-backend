@@ -93,8 +93,13 @@ class Stories(BaseModel):
     stories: list[Story] = Field(default_factory=list)
 
 
-def _known(organization) -> set[str]:
-    return {c.name.lower() for c in Candidate.objects.filter(organization=organization)}
+def _known(organization) -> dict[str, Candidate]:
+    return {c.name.lower(): c for c in Candidate.objects.filter(organization=organization)}
+
+
+#: Words too general to stand for a story in the catalogue check: "protein"
+#: matched 17 listings, probiotics among them (5 Dec).
+GENERIC = {"protein", "vitamins", "minerals", "supplements", "multivitamin", "food", "diet"}
 
 
 def discover(organization, *, client: LLMClient | None = None,
@@ -123,10 +128,20 @@ def discover(organization, *, client: LLMClient | None = None,
     for story in result.stories:
         title = " ".join(story.title.split())
         ids = [i for i in story.subjects if 1 <= i <= len(numbered) and i not in used]
-        if not title or title.lower() in known or not ids:
+        if not title or not ids:
             continue
         used.update(ids)
         rows = [c for i in ids for c in subjects[numbered[i - 1]]]
+        existing = known.get(title.lower())
+        if existing is not None:
+            # The same story found again: its new claims join its evidence,
+            # and the cycle's refresh collects them (approval is withdrawn).
+            if existing.is_story:
+                fresh = [c.pk for c in rows if c.pk not in existing.claim_ids]
+                if fresh:
+                    existing.claim_ids = [*existing.claim_ids, *fresh][-MAX_CLAIMS * 3:]
+                    existing.save(update_fields=["claim_ids", "updated_at"])
+            continue
         items = {c.content_item_id for c in rows}
         creators = {
             (c.content_item.creator or c.content_item.source.name).strip().lower() for c in rows
@@ -155,8 +170,9 @@ def _save(organization, proposals, numbered, subject_count, start, end, now, act
             kind=Candidate.Kind.STORY,
             name=title[:120],
             conversation=" ".join(story.conversation.split()),
-            ingredients=list(dict.fromkeys(" ".join(i.split()) for i in story.ingredients
-                                           if i.strip()))[:8],
+            ingredients=list(dict.fromkeys(
+                " ".join(i.split()) for i in story.ingredients
+                if i.strip() and i.strip().lower() not in GENERIC))[:8],
             search_terms=list(dict.fromkeys(" ".join(q.lower().split())
                                             for q in story.search_queries if q.strip()))[:4],
             items=len(items),

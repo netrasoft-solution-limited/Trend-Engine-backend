@@ -287,10 +287,12 @@ def collect(candidate: Candidate, *, actor_label: str) -> list[int]:
     """
     from datetime import timedelta
 
-    patterns = [_pattern(n) for n in candidate.names if n.strip()]
-    # A story starts from the claims it was discovered from (Mark, 2 Dec:
-    # consumer stories, with ingredients as support).
+    # A story's evidence is the claims it was discovered from (Mark, 2 Dec:
+    # consumer stories, with ingredients as support). Matching its ingredient
+    # names pulled in every post that said "protein" or "magnesium", whatever
+    # it was about (5 Dec drafts).
     own = set(candidate.claim_ids or []) if candidate.is_story else set()
+    patterns = [] if candidate.is_story else [_pattern(n) for n in candidate.names if n.strip()]
     since = timezone.now() - timedelta(days=COLLECT_DAYS)
     # By publication date: an item found this week can be months old, and
     # collecting on discovery date let pre-window posts in (Mark, 15 Nov).

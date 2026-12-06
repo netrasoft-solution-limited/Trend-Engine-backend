@@ -87,3 +87,37 @@ def test_ingredient_and_story_proposals_are_replaced_separately(jarrow):
         left = set(DiscoveredIngredient.objects.values_list("name", flat=True))
     assert left == {"old ingredient"}
     assert Observation.objects.count() == 0
+
+
+def test_a_story_does_not_collect_every_post_that_names_its_ingredient(jarrow):
+    own = said("creatine for staying strong after 50", "Dr C", n=31)
+    said("creatine and kidney function", "Dr K", n=32)
+    with scoped(jarrow):
+        candidate = opportunities.create(
+            jarrow, name="Staying strong as we get older", kind=Candidate.Kind.STORY,
+            aliases=["creatine"], claim_ids=[own.pk], actor_label="abu")
+        opportunities.collect(candidate, actor_label="abu")
+
+        attached = list(candidate.observations.values_list("provenance", flat=True))
+    assert len(attached) == 1 and attached[0].endswith(f"claim C{own.pk}")
+
+
+def test_a_story_found_again_gains_the_new_claims(jarrow):
+    first = said("staying strong in midlife", "Dr C", n=41)
+    with scoped(jarrow):
+        candidate = opportunities.create(
+            jarrow, name="Strength after 40", kind=Candidate.Kind.STORY,
+            aliases=["Creatine", "protein"], claim_ids=[first.pk], actor_label="abu")
+    for n, creator in enumerate(["Dr A", "Coach B", "Dr D"]):
+        said("strength training after 40", creator, n=50 + n)
+    transport = FakeTransport([respond(stories.Stories(stories=[stories.Story(
+        title="Strength after 40", conversation="Same story.",
+        subjects=_numbers("strength training after 40"), ingredients=["Creatine", "protein"],
+        search_queries=["creatine for women"])]))])
+
+    with scoped(jarrow):
+        found = stories.discover(jarrow, client=LLMClient(transport=transport))
+        candidate.refresh_from_db()
+
+    assert found == []
+    assert len(candidate.claim_ids) == 4 and candidate.claim_ids[0] == first.pk
